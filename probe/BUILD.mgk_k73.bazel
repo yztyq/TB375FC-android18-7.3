@@ -1,5 +1,13 @@
 # 探测用 BUILD：把 MTK 6.1 厂商树塞进 7.3 内核里编，只为拿错误清单，不求编过。
 # 覆盖 common-modules/mediatek/BUILD.bazel（原文件先备份为 BUILD.bazel.orig）
+#
+# 与 6.1 版 BUILD 的差别（7.3 的 Kleaf 换了 API）：  [改这些是因为 7.3 变了，不是我们选型]
+#   1) kernel_build 多了必填位置参数 pahole；
+#   2) 7.3 的 common 树已经没有 build.config.* 文件（build-config-less），
+#      所以不能再用 build_config 指 build.config.mgk.aarch64，改用属性表达：
+#      makefile / defconfig / pre_defconfig_fragments / kconfig_ext / kcflags；
+#   3) Kleaf 的 autoload_build_config_constants 默认 always，常量照样会加载，
+#      不需要 build.config 兜底。
 package(
     default_visibility = ["//visibility:public"],
 )
@@ -7,25 +15,37 @@ package(
 load("//build/kernel/kleaf:kernel.bzl", "kernel_build")
 load("//build/kernel/kleaf:constants.bzl", "DEFAULT_GKI_OUTS")
 
-# 一次编译：7.3 的 common 源码 + MTK 6.1 的 device modules 源码（in-tree 方式并入）
+_KDIR = "//common-modules/mediatek/kernel_device_modules-6.1"
+
+# 一次编译：7.3 的 common 源码 + MTK 6.1 的 device modules 源码（按 builtin 并入）
 # module_outs 留空，避免 7.3 里不存在的 GKI 模块名在分析阶段就把构建打死。
 kernel_build(
     name = "mgk_64_k73_kernel_aarch64",
     srcs = [
         "//common:kernel_aarch64_sources",
-        "//common-modules/mediatek/kernel_device_modules-6.1:mgk_sources",
-        "//common-modules/mediatek/kernel_device_modules-6.1:mgk_configs",
+        _KDIR + ":mgk_sources",
+        _KDIR + ":mgk_configs",
     ],
     outs = DEFAULT_GKI_OUTS,
     module_outs = [],
-    # 7.3 的 kleaf 把 pahole 提成了必填位置参数（6.1 时代没有），
-    # 直接复用 common 里定义好的那个 pahole 目标。
+    # 7.3 的 kleaf 把 pahole 提成了必填参数，复用 common 里定义好的那个目标。
     pahole = "//common:pahole",
-    build_config = "build.config.mgk.aarch64",
-    kconfig_ext = "//common-modules/mediatek/kernel_device_modules-6.1:Kconfig.ext",
+    # 7.3 无 build.config，直接用属性指定 Kbuild 入口与 defconfig。
+    makefile = "//common:Makefile",
+    defconfig = "arch/arm64/configs/gki_defconfig",
+    # 顺序即合并顺序：gki_defconfig -> 厂商 defconfig -> mgk_debug_min
+    # （mgk_debug_min 只保留会产出 .ko 的开关，避免 module_layout CRC 漂移）
+    pre_defconfig_fragments = [
+        _KDIR + ":probe_pre_frag_1",
+        _KDIR + ":probe_pre_frag_2",
+    ],
+    kconfig_ext = _KDIR + ":Kconfig.ext",
     make_goals = [
         "Image",
         "modules",
+    ],
+    kcflags = [
+        "-I$(srctree)/../common-modules/mediatek/kernel_device_modules-6.1/include",
     ],
     strip_modules = False,
     trim_nonlisted_kmi = False,
