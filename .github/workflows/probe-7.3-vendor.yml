@@ -96,16 +96,19 @@ jobs:
           # 7.3 的 common 树没有 build.config.*，厂商 in-tree 集成的挂载点只能自己补：
           # 在 drivers/Makefile 末尾挂 Makefile.ext，并给出它依赖的两个 make 变量
           # （6.1 是靠 build.config.mgk.aarch64 里的 env 提供的）。
-          # 用 grep 守卫，保证缓存命中/重跑时不会重复追加。
-          if ! grep -q 'TB375FC vendor tree hook' common/drivers/Makefile; then
-            cat >> common/drivers/Makefile <<'VENDOR_HOOK'
+          # 注意 include 必须走 $(srctree) 绝对路径：KCONFIG_EXT_PREFIX 那种相对写法
+          # 在 Kleaf 的 sandbox 里 make 的 CWD 对不上，会报 No such file or directory。
+          # 先把旧挂载整段删掉，保证缓存命中/重跑时幂等。
+          if grep -q 'TB375FC vendor tree hook' common/drivers/Makefile; then
+            sed -i '/TB375FC vendor tree hook/,$d' common/drivers/Makefile
+          fi
+          cat >> common/drivers/Makefile <<'VENDOR_HOOK'
 
           # --- TB375FC vendor tree hook (probe, 7.3) ---
           DEVICE_MODULES_REL_DIR := ../common-modules/mediatek/kernel_device_modules-6.1
           DEVCIE_MODULES_INCLUDE := -I$(srctree)/$(DEVICE_MODULES_REL_DIR)/include
-          include $(KCONFIG_EXT_PREFIX)Makefile.ext
+          include $(srctree)/$(DEVICE_MODULES_REL_DIR)/Makefile.ext
           VENDOR_HOOK
-          fi
           tail -6 common/drivers/Makefile
 
           # pre_defconfig_fragments / defconfig 需要可引用的文件目标，给厂商包补两个 filegroup
