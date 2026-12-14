@@ -49,14 +49,19 @@ jobs:
           mkdir -p "$HOME/k61"
           cd "$HOME/k61"
           repo --version
-          repo init -u https://android.googlesource.com/kernel/manifest -b '${{ inputs.manifest_branch }}' --depth=1
+          # 季度基线（如 common-android14-6.1-2025-07）在 kernel/common 里是 tag，不是 branch：
+          # 不能加 --depth / --no-tags，否则 refs/tags 不会被 fetch，sync 会报
+          # "couldn't find remote ref refs/heads/android14-6.1-2025-07"
+          repo init -u https://android.googlesource.com/kernel/manifest -b '${{ inputs.manifest_branch }}'
           git -C .repo/manifests log -1 --oneline
 
       - name: 5 repo sync
         run: |
           export PATH="$HOME/bin:$PATH"
           cd "$HOME/k61"
-          repo sync -j10 --no-tags --no-clone-bundle
+          repo sync -j10 --no-clone-bundle
+          head -4 common/Makefile
+          git -C common log -1 --oneline
           df -h /
 
       - name: 6 换成 kquieter 的 common 与 common-modules
