@@ -1,0 +1,29 @@
+# 探测用 BUILD：把 MTK 6.1 厂商树塞进 7.3 内核里编，只为拿错误清单，不求编过。
+# 覆盖 common-modules/mediatek/BUILD.bazel（原文件先备份为 BUILD.bazel.orig）
+package(
+    default_visibility = ["//visibility:public"],
+)
+
+load("//build/kernel/kleaf:kernel.bzl", "kernel_build")
+load("//build/kernel/kleaf:constants.bzl", "DEFAULT_GKI_OUTS")
+
+# 一次编译：7.3 的 common 源码 + MTK 6.1 的 device modules 源码（in-tree 方式并入）
+# module_outs 留空，避免 7.3 里不存在的 GKI 模块名在分析阶段就把构建打死。
+kernel_build(
+    name = "mgk_64_k73_kernel_aarch64",
+    srcs = [
+        "//common:kernel_aarch64_sources",
+        "//common-modules/mediatek/kernel_device_modules-6.1:mgk_sources",
+        "//common-modules/mediatek/kernel_device_modules-6.1:mgk_configs",
+    ],
+    outs = DEFAULT_GKI_OUTS,
+    module_outs = [],
+    build_config = "build.config.mgk.aarch64",
+    kconfig_ext = "//common-modules/mediatek/kernel_device_modules-6.1:Kconfig.ext",
+    make_goals = [
+        "Image",
+        "modules",
+    ],
+    strip_modules = False,
+    trim_nonlisted_kmi = False,
+)
