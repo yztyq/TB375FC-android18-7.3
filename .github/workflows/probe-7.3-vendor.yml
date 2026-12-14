@@ -1,0 +1,167 @@
+name: probe-7.3-vendor
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: 7.3 manifest 分支
+        type: string
+        default: 'common-android18-7.3-lts'
+      bazel_config:
+        description: bazel 配置
+        type: choice
+        default: fast
+        options: [fast, release]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: 1 清盘
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: 2 装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git curl ca-certificates python3 rsync cpio bc bison flex \
+            libssl-dev libelf-dev zip unzip xz-utils lz4 device-tree-compiler build-essential
+          df -h /
+
+      - name: 3 repo init + sync (7.3)
+        run: |
+          export PATH="$HOME/bin:$PATH"
+          mkdir -p "$HOME/bin"
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/k73"
+          cd "$HOME/k73"
+          repo init -u https://android.googlesource.com/kernel/manifest -b '${{ inputs.manifest_branch }}' --depth=1
+          git -C .repo/manifests log -1 --oneline
+          repo sync -j10 --no-tags --no-clone-bundle
+          head -4 common/Makefile
+          git -C common log -1 --oneline
+          df -h /
+
+      - name: 4 放入 MTK 6.1 厂商树并换成探测 BUILD
+        run: |
+          set -x
+          cd "$HOME/k73"
+          mkdir -p common-modules
+          rm -rf common-modules/mediatek
+          git clone --depth=1 https://github.com/kquieter-debug/android_kernel_modules_tb375fc.git common-modules/mediatek
+          cp common-modules/mediatek/BUILD.bazel common-modules/mediatek/BUILD.bazel.orig
+          cp "$GITHUB_WORKSPACE/probe/BUILD.mgk_k73.bazel" common-modules/mediatek/BUILD.bazel
+          grep -n "kernel_device_modules" common-modules/mediatek/build.config.mgk.aarch64 | head
+          ls common-modules/mediatek/kernel_device_modules-6.1 | head -20
+          test -f common-modules/mediatek/kernel_device_modules-6.1/arch/arm64/configs/mgk_64_k61_defconfig && echo "defconfig OK"
+
+      - name: 5 撞击编译（MAKEFLAGS=-k 尽量多暴露错误）
+        continue-on-error: true
+        env:
+          MAKEFLAGS: '-k'
+        run: |
+          set -o pipefail
+          cd "$HOME/k73"
+          tools/bazel build //common-modules/mediatek:mgk_64_k73_kernel_aarch64 --config='${{ inputs.bazel_config }}' \
+            2>&1 | tee "$HOME/probe.log" | tail -400
+          echo "bazel exit=$?"
+          ls -la bazel-bin/common-modules/mediatek/ 2>/dev/null || true
+
+      - name: 6 错误普查
+        if: always()
+        continue-on-error: true
+        run: |
+          cd "$HOME"
+          python3 - "$HOME/probe.log" > "$GITHUB_WORKSPACE/probe-census.txt" 2>&1 <<'EOF'
+import re, sys, collections
+p = sys.argv[1]
+try:
+    txt = open(p, errors='replace').read()
+except Exception as e:
+    print("log not found:", e); sys.exit(0)
+txt = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', txt)
+lines = txt.splitlines()
+err = [l for l in lines if re.search(r'\berror:', l)]
+print("total lines:", len(lines))
+print("error: lines:", len(err))
+print()
+print("== Top 30 归一化错误（去掉行号/路径） ==")
+norm = collections.Counter()
+for l in err:
+    m = re.search(r'error:\s*(.*)', l)
+    if m:
+        s = re.sub(r"'[^']{0,60}'", "'X'", m.group(1))
+        s = re.sub(r'\b\d+\b', 'N', s)
+        norm[s.strip()[:160]] += 1
+for s, c in norm.most_common(30):
+    print("%6d  %s" % (c, s))
+print()
+print("== 出错文件 Top 30 ==")
+files = collections.Counter()
+for l in err:
+    m = re.match(r'^([^ :]+\.(?:c|h|S|lds)):', l)
+    if m:
+        files[m.group(1)] += 1
+    else:
+        m2 = re.search(r'([A-Za-z0-9_./+-]+\.(?:c|h|S|lds)):\d+', l)
+        if m2:
+            files[m2.group(1)] += 1
+for f, c in files.most_common(30):
+    print("%6d  %s" % (c, f))
+print()
+print("== 分类计数 ==")
+cats = {
+    'implicit declaration（函数不存在）': r'implicit declaration of function',
+    'no member named（结构体字段没了）': r'no member named',
+    'unknown type name（类型没了）': r'unknown type name',
+    'too few/many arguments（签名变了）': r'(too few arguments|too many arguments)',
+    'No such file or directory（头文件没了）': r'No such file or directory',
+    'undeclared（符号未声明）': r'undeclared',
+    'incompatible pointer/type': r'incompatible (pointer|type)',
+    'make: *** 失败目标': r'make.*\*\*\*',
+}
+for k, pat in cats.items():
+    print("%-40s %5d" % (k, len(re.findall(pat, txt))))
+print()
+print("== 最后 60 行 error ==")
+for l in err[-60:]:
+    print(l[:300])
+EOF
+          echo "==== census ===="
+          head -60 "$GITHUB_WORKSPACE/probe-census.txt" || true
+
+      - name: 7 收集
+        if: always()
+        continue-on-error: true
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          cp -v "$HOME/probe.log" "$OUT/" || true
+          cp -v "$GITHUB_WORKSPACE/probe-census.txt" "$OUT/" || true
+          {
+            echo "manifest=${{ inputs.manifest_branch }}"
+            head -4 "$HOME/k73/common/Makefile" 2>/dev/null
+            git -C "$HOME/k73/common" log -1 --format='%H %ad %s' --date=iso 2>/dev/null
+            echo "--- module tree ---"
+            git -C "$HOME/k73/common-modules/mediatek" log -1 --format='%H %ad %s' --date=iso 2>/dev/null
+          } | tee "$OUT/versions.txt"
+          du -sh "$OUT"/* || true
+
+      - name: 8 上传
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-7.3-vendor
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
