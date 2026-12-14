@@ -31,6 +31,20 @@ jobs:
           docker-images: true
           swap-storage: true
 
+      - name: 1b 检出本仓库（probe/ 脚本从这里来）
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            probe
+          sparse-checkout-cone-mode: false
+          fetch-depth: 1
+
+      - name: 1c 确认 probe 脚本存在
+        run: |
+          ls -la "$GITHUB_WORKSPACE/probe/"
+          test -f "$GITHUB_WORKSPACE/probe/BUILD.mgk_k73.bazel" || { echo "缺 BUILD.mgk_k73.bazel"; exit 1; }
+          test -f "$GITHUB_WORKSPACE/probe/census.py" || { echo "缺 census.py"; exit 1; }
+
       - name: 2 装依赖
         run: |
           sudo apt-get update
