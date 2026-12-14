@@ -119,16 +119,40 @@ jobs:
           KDM_FG
           tail -3 "$KDM/BUILD.bazel"
 
-      - name: 5 撞击编译（MAKEFLAGS=-k 尽量多暴露错误）
+      - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         continue-on-error: true
-        env:
-          MAKEFLAGS: '-k'
         run: |
           set -o pipefail
           cd "$HOME/k73"
-          tools/bazel build //common-modules/mediatek:mgk_64_k73_kernel_aarch64 --config='${{ inputs.bazel_config }}' 2>&1 | tee "$HOME/probe.log" | tail -400
-          echo "pipeline exit=$?"
-          ls -la bazel-bin/common-modules/mediatek/ 2>/dev/null || true
+          KDM=common-modules/mediatek/kernel_device_modules-6.1
+
+          # 配置必须在 gki_defconfig 基线上叠厂商项：单用厂商 defconfig 会得到
+          # NET=n / MEDIA_SUPPORT=n / IIO=n 这种半残 .config，kbuild 直接空转退出。
+          cd common
+          ./scripts/kconfig/merge_config.sh -m -r \
+            arch/arm64/configs/gki_defconfig \
+            "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
+            "../$KDM/kernel/configs/mgk_debug_min.config" > "$HOME/merge.log" 2>&1 \
+            || { echo "MERGE FAILED"; tail -40 "$HOME/merge.log"; }
+          grep -c '^CONFIG_' .config || true
+          mkdir -p "$HOME/out_k"
+          mv -f .config "$HOME/out_k/.config"
+          cd "$HOME/k73"
+
+          CLANG_BIN=$(ls -d prebuilts/clang/host/linux-x86/clang-*/bin 2>/dev/null | sort -V | tail -1)
+          echo "clang: $CLANG_BIN"
+          export PATH="$PWD/$CLANG_BIN:$PATH"
+          clang --version | head -2
+          KCFLAGS="-I$PWD/$KDM/include -Wno-error"
+
+          make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            KCFLAGS="$KCFLAGS" -j"$(nproc)" -k Image modules \
+            > "$HOME/probe.log" 2>&1 || echo "make failed (expected during probe)"
+          echo "===== 关键失败行 ====="
+          grep -nE 'error:|No such file|No rule to make|undefined reference|Error [0-9]+' "$HOME/probe.log" | tail -60 || true
+          echo "===== 尾部 ====="
+          tail -40 "$HOME/probe.log" || true
+          grep -cE 'error:' "$HOME/probe.log" || true
 
       - name: 6 错误普查
         if: always()
@@ -143,7 +167,12 @@ jobs:
         run: |
           OUT="$GITHUB_WORKSPACE/out"
           mkdir -p "$OUT"
-          cp -v "$HOME/probe.log" "$OUT/" || true
+          # 全量日志可能几十 MB，只留前 3000 行 + 全部错误行，便于下载
+          head -3000 "$HOME/probe.log" > "$OUT/probe-head.log" 2>/dev/null || true
+          grep -nE 'error:|No such file|No rule to make|undefined reference|Error [0-9]+|warning:' "$HOME/probe.log" \
+            > "$OUT/probe-errors.txt" 2>/dev/null || true
+          cp -v "$HOME/probe.log" "$OUT/probe.log" || true
+          cp -v "$HOME/merge.log" "$OUT/" || true
           cp -v "$GITHUB_WORKSPACE/probe-census.txt" "$OUT/" || true
           {
             echo "manifest=${{ inputs.manifest_branch }}"
