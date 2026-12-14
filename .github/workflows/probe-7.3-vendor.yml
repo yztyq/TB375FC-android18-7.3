@@ -10,7 +10,9 @@ on:
         description: bazel 配置
         type: choice
         default: fast
-        options: [fast, release]
+        options:
+          - fast
+          - release
 permissions:
   contents: read
 jobs:
@@ -72,73 +74,16 @@ jobs:
         run: |
           set -o pipefail
           cd "$HOME/k73"
-          tools/bazel build //common-modules/mediatek:mgk_64_k73_kernel_aarch64 --config='${{ inputs.bazel_config }}' \
-            2>&1 | tee "$HOME/probe.log" | tail -400
-          echo "bazel exit=$?"
+          tools/bazel build //common-modules/mediatek:mgk_64_k73_kernel_aarch64 --config='${{ inputs.bazel_config }}' 2>&1 | tee "$HOME/probe.log" | tail -400
+          echo "pipeline exit=$?"
           ls -la bazel-bin/common-modules/mediatek/ 2>/dev/null || true
 
       - name: 6 错误普查
         if: always()
         continue-on-error: true
         run: |
-          cd "$HOME"
-          python3 - "$HOME/probe.log" > "$GITHUB_WORKSPACE/probe-census.txt" 2>&1 <<'EOF'
-import re, sys, collections
-p = sys.argv[1]
-try:
-    txt = open(p, errors='replace').read()
-except Exception as e:
-    print("log not found:", e); sys.exit(0)
-txt = re.sub(r'\x1b\[[0-9;]*[a-zA-Z]', '', txt)
-lines = txt.splitlines()
-err = [l for l in lines if re.search(r'\berror:', l)]
-print("total lines:", len(lines))
-print("error: lines:", len(err))
-print()
-print("== Top 30 归一化错误（去掉行号/路径） ==")
-norm = collections.Counter()
-for l in err:
-    m = re.search(r'error:\s*(.*)', l)
-    if m:
-        s = re.sub(r"'[^']{0,60}'", "'X'", m.group(1))
-        s = re.sub(r'\b\d+\b', 'N', s)
-        norm[s.strip()[:160]] += 1
-for s, c in norm.most_common(30):
-    print("%6d  %s" % (c, s))
-print()
-print("== 出错文件 Top 30 ==")
-files = collections.Counter()
-for l in err:
-    m = re.match(r'^([^ :]+\.(?:c|h|S|lds)):', l)
-    if m:
-        files[m.group(1)] += 1
-    else:
-        m2 = re.search(r'([A-Za-z0-9_./+-]+\.(?:c|h|S|lds)):\d+', l)
-        if m2:
-            files[m2.group(1)] += 1
-for f, c in files.most_common(30):
-    print("%6d  %s" % (c, f))
-print()
-print("== 分类计数 ==")
-cats = {
-    'implicit declaration（函数不存在）': r'implicit declaration of function',
-    'no member named（结构体字段没了）': r'no member named',
-    'unknown type name（类型没了）': r'unknown type name',
-    'too few/many arguments（签名变了）': r'(too few arguments|too many arguments)',
-    'No such file or directory（头文件没了）': r'No such file or directory',
-    'undeclared（符号未声明）': r'undeclared',
-    'incompatible pointer/type': r'incompatible (pointer|type)',
-    'make: *** 失败目标': r'make.*\*\*\*',
-}
-for k, pat in cats.items():
-    print("%-40s %5d" % (k, len(re.findall(pat, txt))))
-print()
-print("== 最后 60 行 error ==")
-for l in err[-60:]:
-    print(l[:300])
-EOF
-          echo "==== census ===="
-          head -60 "$GITHUB_WORKSPACE/probe-census.txt" || true
+          python3 "$GITHUB_WORKSPACE/probe/census.py" "$HOME/probe.log" > "$GITHUB_WORKSPACE/probe-census.txt" 2>&1 || true
+          head -80 "$GITHUB_WORKSPACE/probe-census.txt" || true
 
       - name: 7 收集
         if: always()
@@ -152,7 +97,7 @@ EOF
             echo "manifest=${{ inputs.manifest_branch }}"
             head -4 "$HOME/k73/common/Makefile" 2>/dev/null
             git -C "$HOME/k73/common" log -1 --format='%H %ad %s' --date=iso 2>/dev/null
-            echo "--- module tree ---"
+            echo "--- vendor tree ---"
             git -C "$HOME/k73/common-modules/mediatek" log -1 --format='%H %ad %s' --date=iso 2>/dev/null
           } | tee "$OUT/versions.txt"
           du -sh "$OUT"/* || true
