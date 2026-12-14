@@ -5,7 +5,7 @@ on:
       manifest_branch:
         description: Kleaf 工作区 manifest 分支
         type: string
-        default: 'common-android14-6.1-2025-07'
+        default: 'common-android14-6.1-lts'
       do_images:
         description: 是否打包 vendor_dlkm / system_dlkm / boot.img
         type: boolean
@@ -49,11 +49,14 @@ jobs:
           mkdir -p "$HOME/k61"
           cd "$HOME/k61"
           repo --version
-          # 季度基线（如 common-android14-6.1-2025-07）在 kernel/common 里是 tag，不是 branch：
-          # 不能加 --depth / --no-tags，否则 refs/tags 不会被 fetch，sync 会报
-          # "couldn't find remote ref refs/heads/android14-6.1-2025-07"
+          # 用 -lts 这种分支型基线。季度基线（common-android14-6.1-2025-07）把 common 的
+          # revision 指到 tag，repo 会硬拼 refs/heads/<tag> 的 refspec，git 直接报
+          # "couldn't find remote ref refs/heads/android14-6.1-2025-07"。
+          # 反正 common/ 会被 kquieter 的树整体替换，这里只需要 build/ 与 prebuilts/。
           repo init -u https://android.googlesource.com/kernel/manifest -b '${{ inputs.manifest_branch }}'
           git -C .repo/manifests log -1 --oneline
+          repo manifest -o "$HOME/resolved-manifest.xml" || true
+          grep -o 'revision="[^"]*"' "$HOME/resolved-manifest.xml" | sort | uniq -c | sort -rn | head -10 || true
 
       - name: 5 repo sync
         run: |
