@@ -18,6 +18,9 @@ kernel_build(
     ],
     outs = DEFAULT_GKI_OUTS,
     module_outs = [],
+    # 7.3 的 kleaf 把 pahole 提成了必填位置参数（6.1 时代没有），
+    # 直接复用 common 里定义好的那个 pahole 目标。
+    pahole = "//common:pahole",
     build_config = "build.config.mgk.aarch64",
     kconfig_ext = "//common-modules/mediatek/kernel_device_modules-6.1:Kconfig.ext",
     make_goals = [
