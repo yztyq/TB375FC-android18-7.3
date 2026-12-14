@@ -95,11 +95,11 @@ jobs:
           VENDOR_HOOK
           tail -6 common/drivers/Makefile
 
-          # pre_defconfig_fragments 需要可引用的文件目标，给厂商包补两个 filegroup
+          # pre_defconfig_fragments / defconfig 需要可引用的文件目标，给厂商包补两个 filegroup
           cat >> "$KDM/BUILD.bazel" <<'KDM_FG'
 
-          filegroup(name = "probe_pre_frag_1", srcs = ["arch/arm64/configs/mgk_64_k61_defconfig"])
-          filegroup(name = "probe_pre_frag_2", srcs = ["kernel/configs/mgk_debug_min.config"])
+          filegroup(name = "probe_defconfig", srcs = ["arch/arm64/configs/mgk_64_k61_defconfig"])
+          filegroup(name = "probe_debug_min", srcs = ["kernel/configs/mgk_debug_min.config"])
           KDM_FG
           tail -3 "$KDM/BUILD.bazel"
 
