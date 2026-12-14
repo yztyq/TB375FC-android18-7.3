@@ -77,9 +77,31 @@ jobs:
           git clone --depth=1 https://github.com/kquieter-debug/android_kernel_modules_tb375fc.git common-modules/mediatek
           cp common-modules/mediatek/BUILD.bazel common-modules/mediatek/BUILD.bazel.orig
           cp "$GITHUB_WORKSPACE/probe/BUILD.mgk_k73.bazel" common-modules/mediatek/BUILD.bazel
-          grep -n "kernel_device_modules" common-modules/mediatek/build.config.mgk.aarch64 | head
-          ls common-modules/mediatek/kernel_device_modules-6.1 | head -20
-          test -f common-modules/mediatek/kernel_device_modules-6.1/arch/arm64/configs/mgk_64_k61_defconfig && echo "defconfig OK"
+          KDM=common-modules/mediatek/kernel_device_modules-6.1
+          ls "$KDM" | head -20
+          test -f "$KDM/arch/arm64/configs/mgk_64_k61_defconfig" && echo "defconfig OK"
+          test -f "$KDM/kernel/configs/mgk_debug_min.config" && echo "debug_min OK"
+          test -f "$KDM/Makefile.ext" && echo "Makefile.ext OK"
+
+          # 7.3 的 common 树没有 build.config.*，厂商 in-tree 集成的挂载点只能自己补：
+          # 在 drivers/Makefile 末尾挂 Makefile.ext，并给出它依赖的两个 make 变量
+          # （6.1 是靠 build.config.mgk.aarch64 里的 env 提供的）。
+          cat >> common/drivers/Makefile <<'VENDOR_HOOK'
+
+          # --- TB375FC vendor tree hook (probe, 7.3) ---
+          DEVICE_MODULES_REL_DIR := ../common-modules/mediatek/kernel_device_modules-6.1
+          DEVCIE_MODULES_INCLUDE := -I$(srctree)/$(DEVICE_MODULES_REL_DIR)/include
+          include $(KCONFIG_EXT_PREFIX)Makefile.ext
+          VENDOR_HOOK
+          tail -6 common/drivers/Makefile
+
+          # pre_defconfig_fragments 需要可引用的文件目标，给厂商包补两个 filegroup
+          cat >> "$KDM/BUILD.bazel" <<'KDM_FG'
+
+          filegroup(name = "probe_pre_frag_1", srcs = ["arch/arm64/configs/mgk_64_k61_defconfig"])
+          filegroup(name = "probe_pre_frag_2", srcs = ["kernel/configs/mgk_debug_min.config"])
+          KDM_FG
+          tail -3 "$KDM/BUILD.bazel"
 
       - name: 5 撞击编译（MAKEFLAGS=-k 尽量多暴露错误）
         continue-on-error: true
