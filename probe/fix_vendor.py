@@ -98,6 +98,13 @@ else:
             if fn == "Kconfig" or fn.startswith("Kconfig."):
                 walk(os.path.join(dirpath, fn))
 
+me = os.path.join(root, "Makefile.ext")
+if os.path.isfile(me):
+    s = open(me).read()
+    if "-Werror" in s:
+        open(me, "w").write(s.replace("-Werror", "-Wno-error"))
+        changed.append("Makefile.ext(-Werror->-Wno-error)")
+
 print("choice->prompt 修了 %d 处" % stat["choice"])
 print("重复 source 删了 %d 处" % stat["dup"])
 print("改动文件 %d 个:" % len(changed))
