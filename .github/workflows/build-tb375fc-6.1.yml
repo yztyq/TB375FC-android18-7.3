@@ -1,0 +1,135 @@
+name: build-tb375fc-6.1
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: Kleaf 工作区 manifest 分支
+        type: string
+        default: 'common-android14-6.1-2025-07'
+      do_images:
+        description: 是否打包 vendor_dlkm / system_dlkm / boot.img
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: 1 清盘
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: 2 装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git curl ca-certificates python3 rsync cpio bc bison flex \
+            libssl-dev libelf-dev zip unzip xz-utils lz4 device-tree-compiler build-essential
+          df -h /
+
+      - name: 3 看 manifest 有哪些 6.1 分支
+        run: |
+          git ls-remote --heads https://android.googlesource.com/kernel/manifest 'common-android14-6.1*' | tail -20 || true
+
+      - name: 4 repo init
+        run: |
+          export PATH="$HOME/bin:$PATH"
+          mkdir -p "$HOME/bin"
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/k61"
+          cd "$HOME/k61"
+          repo --version
+          repo init -u https://android.googlesource.com/kernel/manifest -b '${{ inputs.manifest_branch }}' --depth=1
+          git -C .repo/manifests log -1 --oneline
+
+      - name: 5 repo sync
+        run: |
+          export PATH="$HOME/bin:$PATH"
+          cd "$HOME/k61"
+          repo sync -j10 --no-tags --no-clone-bundle
+          df -h /
+
+      - name: 6 换成 kquieter 的 common 与 common-modules
+        run: |
+          set -x
+          cd "$HOME/k61"
+          rm -rf common
+          git clone --depth=1 https://github.com/kquieter-debug/Android_kernel_source_TB375FC.git common
+          mkdir -p common-modules
+          rm -rf common-modules/mediatek
+          git clone --depth=1 https://github.com/kquieter-debug/android_kernel_modules_tb375fc.git common-modules/mediatek
+          head -4 common/Makefile
+          git -C common log -1 --oneline
+          git -C common-modules/mediatek log -1 --oneline
+          ls -la
+
+      - name: 7 bazel build 内核 + 全部模块
+        run: |
+          set -o pipefail
+          cd "$HOME/k61"
+          tools/bazel build //common-modules/mediatek:mgk_64_k61_modules_install 2>&1 | tee "$HOME/build.log" | tail -300
+          echo "=== bazel-bin ==="
+          ls -la bazel-bin/common-modules/mediatek/ || true
+
+      - name: 8 dist 到 out/kernel_modules
+        run: |
+          set -o pipefail
+          cd "$HOME/k61"
+          tools/bazel run //common-modules/mediatek:mgk_64_k61_dist 2>&1 | tee "$HOME/dist.log" | tail -80
+          echo "=== out/kernel_modules ==="
+          ls -la out/kernel_modules | head -40 || true
+
+      - name: 9 打包 dlkm 镜像与 boot.img
+        if: ${{ inputs.do_images }}
+        continue-on-error: true
+        run: |
+          cd "$HOME/k61"
+          bash common-modules/mediatek/tools/make_vendor_dlkm_trim.sh 2>&1 | tail -60 || echo "vendor_dlkm 打包失败"
+          bash common-modules/mediatek/tools/make_system_dlkm.sh 2>&1 | tail -60 || echo "system_dlkm 打包失败"
+          python3 tools/mkbootimg/mkbootimg.py --header_version 4 \
+            --kernel out/kernel_modules/Image.lz4 --output out/kernel_modules/boot.img 2>&1 | tail -20 || echo "boot.img 打包失败"
+          ls -lh out/kernel_modules | head -40 || true
+
+      - name: 10 收集产物
+        if: always()
+        continue-on-error: true
+        run: |
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          cp -v "$HOME/build.log" "$OUT/" || true
+          cp -v "$HOME/dist.log" "$OUT/" || true
+          {
+            echo "manifest_branch=${{ inputs.manifest_branch }}"
+            echo "workspace=$HOME/k61"
+            echo "common=$(git -C "$HOME/k61/common" log -1 --format='%H %ad %s' --date=iso 2>/dev/null)"
+            echo "modules=$(git -C "$HOME/k61/common-modules/mediatek" log -1 --format='%H %ad %s' --date=iso 2>/dev/null)"
+            head -4 "$HOME/k61/common/Makefile" 2>/dev/null
+          } | tee "$OUT/versions.txt"
+          if [ -d "$HOME/k61/out/kernel_modules" ]; then
+            cp -v "$HOME/k61/out/kernel_modules/Image"* "$OUT/" 2>/dev/null || true
+            cp -v "$HOME/k61/out/kernel_modules/System.map" "$OUT/" 2>/dev/null || true
+            cp -v "$HOME/k61/out/kernel_modules/boot.img" "$OUT/" 2>/dev/null || true
+            cp -v "$HOME/k61/out/kernel_modules/modules.load" "$OUT/" 2>/dev/null || true
+            ls -la "$HOME/k61/out/kernel_modules" | tee -a "$OUT/versions.txt" || true
+            tar -C "$HOME/k61/out" -czf "$OUT/kernel_modules.tar.gz" kernel_modules 2>/dev/null || true
+          fi
+          du -sh "$OUT"/* || true
+
+      - name: 11 上传
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tb375fc-6.1-artifact
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
