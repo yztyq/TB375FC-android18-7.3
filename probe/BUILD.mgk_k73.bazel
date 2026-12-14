@@ -32,12 +32,14 @@ kernel_build(
     pahole = "//common:pahole",
     # 7.3 无 build.config，直接用属性指定 Kbuild 入口与 defconfig。
     makefile = "//common:Makefile",
-    defconfig = "arch/arm64/configs/gki_defconfig",
-    # 顺序即合并顺序：gki_defconfig -> 厂商 defconfig -> mgk_debug_min
-    # （mgk_debug_min 只保留会产出 .ko 的开关，避免 module_layout CRC 漂移）
+    # defconfig 按"调用包相对路径"解析，所以不能写 common 里的 gki_defconfig。
+    # 厂商那份 mgk_64_k61_defconfig 本身就是 gki_defconfig + 厂商项 merge 出来的
+    # 完整产物，直接当 defconfig 用；mgk_debug_min 仍按顺序叠在后面。
+    defconfig = _KDIR + ":probe_defconfig",
+    # 顺序即合并顺序；mgk_debug_min 只保留会产出 .ko 的开关，
+    # 避免 module_layout CRC 漂移（原厂 / 6.1 基线都是 0xea759d7f）。
     pre_defconfig_fragments = [
-        _KDIR + ":probe_pre_frag_1",
-        _KDIR + ":probe_pre_frag_2",
+        _KDIR + ":probe_debug_min",
     ],
     kconfig_ext = _KDIR + ":Kconfig.ext",
     make_goals = [
