@@ -42,6 +42,10 @@ kernel_build(
         _KDIR + ":probe_debug_min",
     ],
     kconfig_ext = _KDIR + ":Kconfig.ext",
+    # 探测阶段不要求 .config 与 defconfig 逐项一致：7.3 里有一批 MTK 符号
+    # 类型/取值变了（expected 'm', actual 'y'），check_defconfig 会以 Exit 70
+    # 直接打死，反而看不到真正的编译错误。
+    check_defconfig = False,
     make_goals = [
         "Image",
         "modules",
