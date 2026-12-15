@@ -306,15 +306,11 @@ mtk73_devm_power_supply_get_by_phandle(struct device *dev, const char *property)
 #undef MODULE_IMPORT_NS
 #endif
 #define MODULE_IMPORT_NS(ns) MODULE_INFO(import_ns, __stringify(ns))
-/* ---------- tracepoint：7.3 的 __assign_str 变成单参数 ----------
- * 6.1 写法：__assign_str(dst, src)
- * 7.3 写法：__assign_str(src)   （长度由 __string 自动记录）
- * 厂商 trace 头全是两参数，这里补一个两参数版本。
+/* ---------- tracepoint：__assign_str 的改造交给 probe/fix_trace_assign.py ----------
+ * 7.3 的 __assign_str 是单参数（源串由 __string() 自己记进 __data_offsets），
+ * 厂商 trace 头的 __assign_str(dst, src) 由 CI 里的脚本就地削成单参数。
+ * 这里【不能】再定义两参数版本：7.3 自己的 drivers/ufs/host/ufs-mediatek-trace.h
+ * 等文件是单参数调用，一旦被厂商 TU 间接包含，两参数宏会报
+ * "too few arguments provided to function-like macro invocation"。
  */
-#include <linux/tracepoint.h>
-#if defined(__assign_str)
-#undef __assign_str
-#endif
-#define __assign_str(dst, src) __assign_str_len(dst, src, strlen(src))
-
 #endif /* _MTK73_PRELUDE_H */
