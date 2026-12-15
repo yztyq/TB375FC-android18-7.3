@@ -168,7 +168,13 @@ jobs:
           export PATH="$TB_BIN:$PATH"
           clang --version | head -2
           $TB_BIN/ld.lld --version | head -1
-          KCFLAGS="-I$PWD/$KDM/include -Wno-error"
+          KCFLAGS="-I$PWD/$KDM/include"
+          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/misc/mediatek/include"
+          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/misc/mediatek/include/mt-plat"
+          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/misc/mediatek/aee"
+          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/gpu/drm/mediatek/mediatek_v2"
+          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/dma-buf/heaps"
+          KCFLAGS="$KCFLAGS -Wno-error"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
           # 这个前缀由 Kleaf 算好 export 出去；纯 kbuild 必须自己给，
           # 否则厂商 Kconfig 一条都不 source，厂商符号全被丢掉、一个文件都不编。
@@ -184,6 +190,13 @@ jobs:
           echo "===== 尾部 ====="
           tail -40 "$HOME/probe.log" || true
           grep -cE 'error:' "$HOME/probe.log" || true
+
+          # 诊断：打印一个厂商目标的完整 clang 命令行，确认 -I 有没有真的进去
+          echo "===== emi-mpu.o 命令行 ====="
+          make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="$KCFLAGS" -n \
+            "drivers/../../$KDM/drivers/memory/mediatek/emi-mpu.o" 2>&1 | tail -5 || true
+          echo "===== 变量值 ====="
+          make -C common O="$HOME/out_k" ARCH=arm64 --eval='__p: ; @echo "DMP=[$(DEVICE_MODULES_PATH)]"' __p 2>&1 | tail -3 || true
 
       - name: 6 错误普查
         if: always()
