@@ -139,10 +139,20 @@ jobs:
           mv -f .config "$HOME/out_k/.config"
           cd "$HOME/k73"
 
-          CLANG_BIN=$(ls -d prebuilts/clang/host/linux-x86/clang-*/bin 2>/dev/null | sort -V | tail -1)
-          echo "clang: $CLANG_BIN"
-          export PATH="$PWD/$CLANG_BIN:$PATH"
+          echo "--- 工具链探测 ---"
+          ls prebuilts/clang/host/linux-x86/ 2>/dev/null | head || true
+          LDLLD=$(find prebuilts/clang/host/linux-x86 -maxdepth 5 -name ld.lld -type f 2>/dev/null | head -1)
+          echo "ld.lld=$LDLLD"
+          if [ -z "$LDLLD" ]; then
+            sudo apt-get install -y --no-install-recommends clang lld llvm >/dev/null
+            TB_BIN=$(dirname "$(command -v ld.lld)")
+          else
+            TB_BIN=$(cd "$(dirname "$LDLLD")" && pwd)
+          fi
+          echo "toolchain bin: $TB_BIN"
+          export PATH="$TB_BIN:$PATH"
           clang --version | head -2
+          $TB_BIN/ld.lld --version | head -1
           KCFLAGS="-I$PWD/$KDM/include -Wno-error"
 
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
