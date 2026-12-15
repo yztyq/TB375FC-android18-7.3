@@ -219,6 +219,17 @@ jobs:
           # 所以这些 -I 全部挪进 CC 包装器，只对厂商源文件生效。
           export KDM_ABS="$HOME/k73/$KDM"
           echo "KDM_ABS=$KDM_ABS"
+          # 厂商树里很多 include/linux/... 和 7.3 同名，但不是覆盖而是「7.3 那份 + 一批厂商宏」，
+          # 且两边用同一个 include guard（如 __MTK_SIP_SVC_H）。只要 7.3 那份先进 TU，
+          # 厂商那份就整份被 guard 掉，宏全部消失 —— scp_helper.h 那 204 条就是这么来的。
+          # 对策：自动生成 auginc shim（#include_next + 补齐缺失宏），放在 -I 最前面。
+          AUGINC="$HOME/auginc"
+          rm -rf "$AUGINC"; mkdir -p "$AUGINC"
+          python3 "$GITHUB_WORKSPACE/probe/gen_aug_shims.py" \
+            "$KDM/include" "$HOME/k73/common/include" "$AUGINC" || true
+          python3 "$GITHUB_WORKSPACE/probe/gen_aug_shims.py" \
+            "$KDM/include/uapi" "$HOME/k73/common/include/uapi" "$AUGINC" || true
+          echo "auginc 文件数: $(find "$AUGINC" -name '*.h' | wc -l)"
           KCFLAGS="-Wno-error"
           # 兼容层 prelude 不能全局 -include：prepare 阶段的 scripts/mod/*.c
           # 在 generated/ 头生成之前就编，会被 prelude 带崩。
@@ -229,7 +240,8 @@ jobs:
           # 不能扫所有参数：全局 -I 里有厂商头路径，会让每个文件都命中。
           # -include 必须排在 kbuild 自己的 -include(kconfig.h/autoconf.h) 之后。
           PRELUDE="$HOME/mtk73_prelude.h"
-          VINC="-I$KDM_ABS/include"
+          VINC="-I$HOME/auginc"
+          VINC="$VINC -I$KDM_ABS/include"
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/include"
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/include/mt-plat"
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/aee"
