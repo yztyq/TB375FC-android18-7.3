@@ -106,6 +106,7 @@ jobs:
 
           # --- TB375FC vendor tree hook (probe, 7.3) ---
           DEVICE_MODULES_REL_DIR := ../common-modules/mediatek/kernel_device_modules-6.1
+          DEVICE_MODULES_PATH := $(srctree)/$(DEVICE_MODULES_REL_DIR)
           DEVCIE_MODULES_INCLUDE := -I$(srctree)/$(DEVICE_MODULES_REL_DIR)/include
           include $(srctree)/$(DEVICE_MODULES_REL_DIR)/Makefile.ext
           VENDOR_HOOK
