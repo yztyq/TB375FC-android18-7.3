@@ -48,6 +48,17 @@
 #include <linux/rtc.h>
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
+/* 7.3 拆细后厂商代码普遍拿不到的 */
+#include <linux/vmalloc.h>
+#include <linux/sched/clock.h>
+#include <linux/syscore_ops.h>
+#include <linux/fb.h>
+#include <linux/dma-buf.h>
+#include <linux/mmzone.h>
+#include <linux/fs.h>
+#if IS_ENABLED(CONFIG_DRM)
+#include <drm/drm_print.h>
+#endif
 
 /* ---------- 7.3 里被拆细、6.1 靠隐式包含拿到的头 ---------- */
 #if IS_ENABLED(CONFIG_SND_SOC)
@@ -151,17 +162,23 @@ mtk73_irq_domain_add_linear(struct device_node *np, unsigned int size,
 #define gpio_set_debounce(gpio, debounce) (0)
 #endif
 
-static inline int mtk73_of_get_named_gpio_flags(struct device_node *np,
-						const char *propname, int index,
-						enum of_gpio_flags *flags)
-{
-	if (flags)
-		*flags = 0;
-	return of_get_named_gpio(np, propname, index);
-}
-#if !defined(of_get_named_gpio_flags)
-#define of_get_named_gpio_flags(np, prop, idx, flags) \
-	mtk73_of_get_named_gpio_flags(np, prop, idx, flags)
+/*
+ * 注意：7.3 的 <linux/of_gpio.h> 只剩 of_get_named_gpio()，
+ * 且删掉了 enum of_gpio_flags，所以这里不再提供 of_get_named_gpio_flags 的 shim，
+ * 让用到它的那几个文件单独报错、单独改。
+ */
+
+/* ---------- 其它零散改名 ---------- */
+#if !defined(no_llseek)
+#define no_llseek noop_llseek
+#endif
+
+#if !defined(MAX_ORDER) && defined(MAX_PAGE_ORDER)
+#define MAX_ORDER MAX_PAGE_ORDER
+#endif
+
+#if IS_ENABLED(CONFIG_SND) && !defined(snd_printk)
+#define snd_printk(fmt, ...) pr_info("ALSA: " fmt, ##__VA_ARGS__)
 #endif
 
 /* ---------- ALSA ---------- */
