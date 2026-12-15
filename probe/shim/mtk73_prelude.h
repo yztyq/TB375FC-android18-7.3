@@ -58,7 +58,11 @@
 #include <linux/fs.h>
 #if IS_ENABLED(CONFIG_DRM)
 #include <drm/drm_print.h>
+#include <drm/drm_atomic.h>
+#include <drm/drm_atomic_helper.h>
 #endif
+#include <net/netdev_rx_queue.h>
+#include <linux/thermal.h>
 
 /* ---------- 7.3 里被拆细、6.1 靠隐式包含拿到的头 ---------- */
 #if IS_ENABLED(CONFIG_SND_SOC)
@@ -250,5 +254,16 @@ mtk73_devm_power_supply_get_by_phandle(struct device *dev, const char *property)
 #define devm_power_supply_get_by_phandle(dev, prop) \
 	mtk73_devm_power_supply_get_by_phandle(dev, prop)
 #endif
+
+/* ---------- tracepoint：7.3 的 __assign_str 变成单参数 ----------
+ * 6.1 写法：__assign_str(dst, src)
+ * 7.3 写法：__assign_str(src)   （长度由 __string 自动记录）
+ * 厂商 trace 头全是两参数，这里补一个两参数版本。
+ */
+#include <linux/tracepoint.h>
+#if defined(__assign_str)
+#undef __assign_str
+#endif
+#define __assign_str(dst, src) __assign_str_len(dst, src, strlen(src))
 
 #endif /* _MTK73_PRELUDE_H */
