@@ -144,7 +144,12 @@ jobs:
           # 厂商 Makefile.ext 整段被 ifeq(CONFIG_DEVICE_MODULES_ALLOW_BUILTIN,y) 包着，
           # 默认 N 时 ../common-modules 下的文件一个都不编（上一轮 3509 个 CC 全是内核自带的）。
           # 必须显式打开，才真正撞到厂商代码。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\n' > "$HOME/mgk_builtin.frag"
+          # RT_GROUP_SCHED：7.3 把 rt_rq 的 rt_throttled / rt_time / rt_nr_boosted
+          # 三个字段整个包进 #ifdef CONFIG_RT_GROUP_SCHED，GKI 默认关。
+          # MTK sched/common.h 里那份 rt_rq_throttled() 直接读这三个字段，
+          # 关着就 16 个 TU 每个报一次 no member named 'rt_throttled'。
+          # 打开这个选项即可把字段要回来，不必改签名。
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
