@@ -137,14 +137,20 @@ jobs:
           DEVICE_MODULES_PATH := $(srctree)/$(DEVICE_MODULES_REL_DIR)
           # Makefile.ext 第一句是
           #   LINUXINCLUDE := $(DEVCIE_MODULES_INCLUDE) $(LINUXINCLUDE)
-          # 这是【整棵树】级别的注入：一旦塞了厂商 -I，7.3 自己的
-          # drivers/regulator/mt6363-regulator.c、drivers/misc/rpmb-core.c
-          # 也会吃到厂商的同名头，枚举/结构体重定义直接编崩。
-          # 厂商头路径改由 CC 包装器按 TU 注入，这里必须留空。
+          # 这是【整棵树】级别的注入，而且插在最前面：一旦塞了厂商 -I，
+          # 7.3 自己的 mt6363-regulator.c / rpmb-core.c 会吃到厂商同名头而编崩；
+          # 反过来整个拿掉，又会让大量厂商文件找不到自己的头（scp_helper.h 等）。
+          # 正确的折中：厂商头仍然对全树可见，但排在最后（-idirafter），
+          # 主树同名的头永远优先。下面用 sed 把那一行改掉。
           DEVCIE_MODULES_INCLUDE :=
           include $(srctree)/$(DEVICE_MODULES_REL_DIR)/Makefile.ext
           VENDOR_HOOK
           tail -6 common/drivers/Makefile
+
+          # 把 Makefile.ext 里的整树头注入从「最前面 -I」改成「最后面 -idirafter」：
+          # 厂商头照样找得到，但绝不再盖住 7.3 自己的同名头。
+          sed -i 's|^LINUXINCLUDE := $(DEVCIE_MODULES_INCLUDE) $(LINUXINCLUDE)$|LINUXINCLUDE := $(LINUXINCLUDE) -idirafter $(DEVICE_MODULES_PATH)/include -idirafter $(DEVICE_MODULES_PATH)/include/uapi|' "$KDM/Makefile.ext"
+          grep -n '^LINUXINCLUDE' "$KDM/Makefile.ext" || echo "警告：Makefile.ext 里没有 LINUXINCLUDE 行，注入方式变了"
 
           # pre_defconfig_fragments / defconfig 需要可引用的文件目标，给厂商包补两个 filegroup
           cat >> "$KDM/BUILD.bazel" <<'KDM_FG'
