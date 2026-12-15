@@ -202,14 +202,17 @@ jobs:
           # 整体只加一个 -idirafter（排在系统头之后，不抢 mainline 的同名头）。
           VHDR="$HOME/vhdr"
           rm -rf "$VHDR"; mkdir -p "$VHDR"
+          # 注意：KDM 是相对路径，find 输出的也是相对路径，
+          # 直接 ln -s 会把目标解析成相对于 $VHDR 的路径 -> 悬空链接。
+          # 必须用 realpath 转绝对路径。
           find "$KDM" -name '*.h' -printf '%h\n' 2>/dev/null | sort -u | while read -r d; do
-            ln -sfn "$d" "$VHDR/$(basename "$d")" 2>/dev/null || true
+            ln -sfn "$(realpath "$d")" "$VHDR/$(basename "$d")" 2>/dev/null || true
           done
           find "$KDM" -name '*.h' 2>/dev/null | while read -r f; do
             b=$(basename "$f")
-            [ -e "$VHDR/$b" ] || ln -s "$f" "$VHDR/$b" 2>/dev/null || true
+            [ -e "$VHDR/$b" ] || ln -s "$(realpath "$f")" "$VHDR/$b" 2>/dev/null || true
           done
-          echo "vhdr 条目: $(ls -1 "$VHDR" | wc -l)"
+          echo "vhdr 条目: $(ls -1 "$VHDR" | wc -l)  悬空: $(find "$VHDR" -xtype l | wc -l)"
           KCFLAGS="$KCFLAGS -idirafter $VHDR"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
           # 这个前缀由 Kleaf 算好 export 出去；纯 kbuild 必须自己给，
