@@ -145,6 +145,9 @@ jobs:
           # 换成树内相对路径，让 kbuild 自己生成一把。
           sed -i 's|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"|' .config
           sed -i 's|^CONFIG_SYSTEM_TRUSTED_KEYS=.*|CONFIG_SYSTEM_TRUSTED_KEYS=""|' .config
+          # 宿主机 pahole 版本老，撞 "Reached the limit of per-CPU variables: 4096"，
+          # 探测阶段不需要 BTF。
+          sed -i 's|^CONFIG_DEBUG_INFO_BTF=.*|# CONFIG_DEBUG_INFO_BTF is not set|' .config
           grep -E '^CONFIG_(MODULE_SIG|SYSTEM_TRUSTED)' .config || true
           mkdir -p "$HOME/out_k"
           mv -f .config "$HOME/out_k/.config"
@@ -165,6 +168,12 @@ jobs:
           clang --version | head -2
           $TB_BIN/ld.lld --version | head -1
           KCFLAGS="-I$PWD/$KDM/include -Wno-error"
+          # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
+          # 这个前缀由 Kleaf 算好 export 出去；纯 kbuild 必须自己给，
+          # 否则厂商 Kconfig 一条都不 source，厂商符号全被丢掉、一个文件都不编。
+          export KCONFIG_EXT_PREFIX="../$KDM/"
+          echo "KCONFIG_EXT_PREFIX=$KCONFIG_EXT_PREFIX"
+          ls "$KDM/Kconfig.ext" || true
 
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             KCFLAGS="$KCFLAGS" -j"$(nproc)" -k Image modules \
