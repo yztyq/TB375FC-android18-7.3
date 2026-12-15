@@ -31,17 +31,21 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - name: 1b 检出本仓库（probe/ 脚本从这里来）
+      - name: 1b 检出本仓库（probe/ 脚本 + overlay/ 补丁从这里来）
         uses: actions/checkout@v4
         with:
           sparse-checkout: |
             probe
+            overlay
           sparse-checkout-cone-mode: false
           fetch-depth: 1
 
       - name: 1c 确认 probe 脚本存在
         run: |
           ls -la "$GITHUB_WORKSPACE/probe/"
+          echo "--- overlay ---"
+          ls -la "$GITHUB_WORKSPACE/overlay/" 2>/dev/null || echo "overlay 目录不存在（首次运行正常）"
+          find "$GITHUB_WORKSPACE/overlay" -type f 2>/dev/null | sed "s|$GITHUB_WORKSPACE/||" || true
           test -f "$GITHUB_WORKSPACE/probe/BUILD.mgk_k73.bazel" || { echo "缺 BUILD.mgk_k73.bazel"; exit 1; }
           test -f "$GITHUB_WORKSPACE/probe/census.py" || { echo "缺 census.py"; exit 1; }
 
