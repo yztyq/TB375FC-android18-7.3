@@ -277,6 +277,18 @@ mtk73_devm_power_supply_get_by_phandle(struct device *dev, const char *property)
 #define drm_atomic_state_put			drm_atomic_commit_put
 #define __drm_atomic_state_free			__drm_atomic_commit_free
 #endif /* CONFIG_DRM */
+/* ---------- MODULE_INFO 改吃字符串字面量 ----------
+ * 7.3 的 include/linux/moduleparam.h：
+ *   #define MODULE_INFO(tag, info) ... static_assert(sizeof(info) - 1 ==
+ *                                    __builtin_strlen(info), ...) ... "=" info
+ * 也就是 info 必须是真正的字符串字面量，不再被 stringify。
+ * 连带 MODULE_IMPORT_NS(ns) 也要求带引号，但厂商代码全写裸标识符
+ * （MODULE_IMPORT_NS(DMA_BUF)），于是报 use of undeclared identifier 'DMA_BUF'。
+ */
+#if defined(MODULE_IMPORT_NS)
+#undef MODULE_IMPORT_NS
+#endif
+#define MODULE_IMPORT_NS(ns) MODULE_INFO(import_ns, __stringify(ns))
 /* ---------- tracepoint：7.3 的 __assign_str 变成单参数 ----------
  * 6.1 写法：__assign_str(dst, src)
  * 7.3 写法：__assign_str(src)   （长度由 __string 自动记录）
