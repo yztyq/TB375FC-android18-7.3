@@ -175,8 +175,21 @@ jobs:
           KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/gpu/drm/mediatek/mediatek_v2"
           KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/dma-buf/heaps"
           KCFLAGS="$KCFLAGS -Wno-error"
-          # 兼容层：强制预包含（厂商代码靠 6.1 的隐式包含，7.3 把头的拆分改了）
-          KCFLAGS="$KCFLAGS -include $GITHUB_WORKSPACE/probe/shim/mtk73_prelude.h"
+          # 兼容层 prelude 不能全局 -include：prepare 阶段的 scripts/mod/*.c
+          # 在 generated/ 头生成之前就编，会被 prelude 带崩。
+          # 用 CC 包装器，只对厂商树路径加 -include。
+          cat > "$HOME/ccwrap.sh" <<'CCW'
+          #!/bin/bash
+          PRELUDE="$HOME/mtk73_prelude.h"
+          for a in "$@"; do
+            case "$a" in
+              *common-modules/mediatek*) exec clang -include "$PRELUDE" "$@" ;;
+            esac
+          done
+          exec clang "$@"
+          CCW
+          chmod +x "$HOME/ccwrap.sh"
+          cp "$GITHUB_WORKSPACE/probe/shim/mtk73_prelude.h" "$HOME/mtk73_prelude.h"
           # 厂商各子目录的头目录：不能一个个 -idirafter（200+ 个会触发
           # "Argument list too long"），改成建一个扁平的符号链接头目录，
           # 整体只加一个 -idirafter（排在系统头之后，不抢 mainline 的同名头）。
@@ -198,7 +211,7 @@ jobs:
           echo "KCONFIG_EXT_PREFIX=$KCONFIG_EXT_PREFIX"
           ls "$KDM/Kconfig.ext" || true
 
-          make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+          make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
             KCFLAGS="$KCFLAGS" -j"$(nproc)" -k Image modules \
             > "$HOME/probe.log" 2>&1 || echo "make failed (expected during probe)"
           echo "===== 关键失败行 ====="
