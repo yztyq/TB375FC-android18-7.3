@@ -135,7 +135,13 @@ jobs:
           # --- TB375FC vendor tree hook (probe, 7.3) ---
           DEVICE_MODULES_REL_DIR := ../common-modules/mediatek/kernel_device_modules-6.1
           DEVICE_MODULES_PATH := $(srctree)/$(DEVICE_MODULES_REL_DIR)
-          DEVCIE_MODULES_INCLUDE := -I$(srctree)/$(DEVICE_MODULES_REL_DIR)/include
+          # Makefile.ext 第一句是
+          #   LINUXINCLUDE := $(DEVCIE_MODULES_INCLUDE) $(LINUXINCLUDE)
+          # 这是【整棵树】级别的注入：一旦塞了厂商 -I，7.3 自己的
+          # drivers/regulator/mt6363-regulator.c、drivers/misc/rpmb-core.c
+          # 也会吃到厂商的同名头，枚举/结构体重定义直接编崩。
+          # 厂商头路径改由 CC 包装器按 TU 注入，这里必须留空。
+          DEVCIE_MODULES_INCLUDE :=
           include $(srctree)/$(DEVICE_MODULES_REL_DIR)/Makefile.ext
           VENDOR_HOOK
           tail -6 common/drivers/Makefile
