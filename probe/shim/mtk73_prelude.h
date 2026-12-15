@@ -277,6 +277,13 @@ mtk73_devm_power_supply_get_by_phandle(struct device *dev, const char *property)
 #define drm_atomic_state_put			drm_atomic_commit_put
 #define __drm_atomic_state_free			__drm_atomic_commit_free
 #endif /* CONFIG_DRM */
+/* ---------- DRM_UNLOCKED 已删除 ----------
+ * 6.1 里 DRM_UNLOCKED 是旧式 ioctl 的 flags 标志位（值 0），
+ * 7.3 清理 ioctl 兼容层时把它删了，厂商 mtk_drm_drv.c 的 DRM_IOCTL_DEF 还在用。
+ */
+#ifndef DRM_UNLOCKED
+#define DRM_UNLOCKED	0
+#endif
 /* ---------- SPI：struct spi_master 已彻底消失 ----------
  * 5.x 起 spi_master 只是 spi_controller 的兼容别名，7.3 把别名删了，
  * 厂商 spi-mt65xx.c 仍写 struct spi_master / spi_alloc_master 等。
