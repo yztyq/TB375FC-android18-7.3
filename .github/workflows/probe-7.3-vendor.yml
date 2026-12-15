@@ -191,7 +191,14 @@ jobs:
             esac
           done
           case "$src" in
-            *common-modules/mediatek*) exec clang "$@" -Wno-error -include "$PRELUDE" ;;
+            *common-modules/mediatek*)
+              # clang 16+ 把这几类默认当硬错误；厂商 6.1 代码量大、改动机械
+              # （典型：remove 回调 int -> void），先降级成警告让编译走下去。
+              exec clang "$@" -Wno-error \
+                -Wno-error=incompatible-function-pointer-types \
+                -Wno-error=int-conversion \
+                -Wno-error=incompatible-pointer-types \
+                -include "$PRELUDE" ;;
           esac
           exec clang "$@"
           CCW
