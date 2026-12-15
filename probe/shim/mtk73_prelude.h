@@ -69,9 +69,11 @@
 #include <drm/drm_panel.h>
 #endif
 
-/* ---------- 已删除的字符串函数 ---------- */
-#if !defined(strlcpy)
-static inline size_t strlcpy(char *dest, const char *src, size_t size)
+/* ---------- 已删除的字符串函数 ----------
+ * 必须 __always_inline + 换名宏：直接 static inline 会在每个 .o 里都落一份
+ * 符号，模块链接时报 "duplicate symbol: strlcat"（实测 90 次）。
+ */
+static __always_inline size_t mtk73_strlcpy(char *dest, const char *src, size_t size)
 {
 	size_t ret = strlen(src);
 
@@ -83,31 +85,28 @@ static inline size_t strlcpy(char *dest, const char *src, size_t size)
 	}
 	return ret;
 }
-#endif
+#define strlcpy(dest, src, size) mtk73_strlcpy(dest, src, size)
 
-#if !defined(strlcat)
-static inline size_t strlcat(char *dest, const char *src, size_t count)
+static __always_inline size_t mtk73_strlcat(char *dest, const char *src, size_t count)
 {
 	size_t dsize = strlen(dest);
 	size_t len = strlen(src);
 	size_t res = dsize + len;
+	size_t n;
 
 	if (dsize >= count)
 		return count + len;
 
-	dest += dsize;
-	count -= dsize;
-	if (len >= count)
-		len = count - 1;
-
-	memcpy(dest, src, len);
-	dest[len] = '\0';
+	n = count - dsize;
+	if (len >= n)
+		len = n - 1;
+	memcpy(dest + dsize, src, len);
+	dest[dsize + len] = '\0';
 	return res;
 }
-#endif
+#define strlcat(dest, src, count) mtk73_strlcat(dest, src, count)
 
-#if !defined(strncpy)
-static inline char *strncpy(char *dest, const char *src, size_t count)
+static __always_inline char *mtk73_strncpy(char *dest, const char *src, size_t count)
 {
 	size_t len = strnlen(src, count);
 
@@ -116,7 +115,7 @@ static inline char *strncpy(char *dest, const char *src, size_t count)
 		memset(dest + len, 0, count - len);
 	return dest;
 }
-#endif
+#define strncpy(dest, src, count) mtk73_strncpy(dest, src, count)
 
 /* ---------- 定时器 API 改名 ---------- */
 #if !defined(del_timer_sync)
@@ -179,6 +178,38 @@ mtk73_irq_domain_add_linear(struct device_node *np, unsigned int size,
 
 #if IS_ENABLED(CONFIG_SND) && !defined(snd_printk)
 #define snd_printk(fmt, ...) pr_info("ALSA: " fmt, ##__VA_ARGS__)
+#endif
+
+/* ---------- ida：7.3 已删除 ida_simple_* ---------- */
+#if !defined(ida_simple_get)
+static __always_inline int mtk73_ida_simple_get(struct ida *ida, unsigned int start,
+						unsigned int end, gfp_t gfp)
+{
+	if (end <= start)
+		end = 0;
+	return ida_alloc_range(ida, start, end ? end - 1 : 0, gfp);
+}
+#define ida_simple_get(ida, start, end, gfp) mtk73_ida_simple_get(ida, start, end, gfp)
+#endif
+#if !defined(ida_simple_remove)
+#define ida_simple_remove(ida, id) ida_free(ida, id)
+#endif
+
+/* ---------- ASoC：7.3 删除了这些便捷宏 ---------- */
+#if IS_ENABLED(CONFIG_SND_SOC)
+#if !defined(asoc_rtd_to_cpu)
+#define asoc_rtd_to_cpu(rtd, n) ((rtd)->dai_link->cpus[(n)].dai)
+#endif
+#if !defined(asoc_rtd_to_codec)
+#define asoc_rtd_to_codec(rtd, n) ((rtd)->dai_link->codecs[(n)].dai)
+#endif
+#if !defined(asoc_substream_to_rtd)
+#define asoc_substream_to_rtd(substream) \
+	((struct snd_soc_pcm_runtime *)(substream)->private_data)
+#endif
+#if !defined(snd_soc_component_get_dapm)
+#define snd_soc_component_get_dapm(component) (&(component)->dapm)
+#endif
 #endif
 
 /* ---------- ALSA ---------- */
