@@ -93,6 +93,10 @@ jobs:
           # 7.3 的 Kconfig 解析器比 6.1 严，先把厂商树里的语法收紧点就地修掉
           python3 "$GITHUB_WORKSPACE/probe/fix_vendor.py" "$KDM"
 
+          # 7.3 把 tracepoint 的 __assign_str 改成单参数（源串走 __string 自己记），
+          # 厂商 trace 头全是 __assign_str(dst, src) 两参数，就地削成单参数。
+          python3 "$GITHUB_WORKSPACE/probe/fix_trace_assign.py" "$KDM"
+
           # overlay：仓库里 overlay/ 下的文件按同路径覆盖到厂商树。
           # 厂商树 34.7 GB 不能进仓库，但我们真正改过的文件可以留档、可 diff、可回滚。
           if [ -d "$GITHUB_WORKSPACE/overlay" ]; then
