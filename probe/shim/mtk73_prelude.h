@@ -277,6 +277,13 @@ mtk73_devm_power_supply_get_by_phandle(struct device *dev, const char *property)
 #define drm_atomic_state_put			drm_atomic_commit_put
 #define __drm_atomic_state_free			__drm_atomic_commit_free
 #endif /* CONFIG_DRM */
+/* ---------- IOMMU：struct iommu_fault_event 改名 struct iopf_fault ----------
+ * 6.1: struct iommu_fault_event { struct iommu_fault fault; struct list_head list; };
+ * 7.3（include/linux/iommu.h:124）:
+ *      struct iopf_fault { struct iommu_fault fault; struct list_head list; };
+ * 字段完全一样，只是名字换了，而且 iommu_ops->page_response() 也改收 iopf_fault*。
+ */
+#define iommu_fault_event	iopf_fault
 /* ---------- MODULE_INFO 改吃字符串字面量 ----------
  * 7.3 的 include/linux/moduleparam.h：
  *   #define MODULE_INFO(tag, info) ... static_assert(sizeof(info) - 1 ==
