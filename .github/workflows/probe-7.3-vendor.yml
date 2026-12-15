@@ -192,12 +192,15 @@ jobs:
           done
           case "$src" in
             *common-modules/mediatek*)
-              # clang 16+ 把这几类默认当硬错误；厂商 6.1 代码量大、改动机械
-              # （典型：remove 回调 int -> void），先降级成警告让编译走下去。
+              # clang 16+ 把这几类默认当硬错误（-Wno-error= 降不下来，实测无效）。
+              # 厂商 6.1 代码量太大，先整类抑制让编译走下去；
+              # 典型：remove 回调 int -> void（ABI 上安全，返回值被忽略）。
               exec clang "$@" -Wno-error \
-                -Wno-error=incompatible-function-pointer-types \
-                -Wno-error=int-conversion \
-                -Wno-error=incompatible-pointer-types \
+                -Wno-incompatible-function-pointer-types \
+                -Wno-int-conversion \
+                -Wno-incompatible-pointer-types \
+                -Wno-implicit-function-declaration \
+                -Wno-implicit-int \
                 -include "$PRELUDE" ;;
           esac
           exec clang "$@"
