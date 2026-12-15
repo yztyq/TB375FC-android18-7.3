@@ -177,15 +177,20 @@ jobs:
           KCFLAGS="$KCFLAGS -Wno-error"
           # 兼容层：强制预包含（厂商代码靠 6.1 的隐式包含，7.3 把头的拆分改了）
           KCFLAGS="$KCFLAGS -include $GITHUB_WORKSPACE/probe/shim/mtk73_prelude.h"
-          # 厂商各子目录的头目录用 -idirafter 兜底：只有内核自己没有同名头时才生效，
-          # 避免把 mainline 的头盖掉（mt6363 那种故意覆盖的仍走前面的 -I）。
-          VHDRS=$(find "$KDM" -name '*.h' -printf '%h\n' 2>/dev/null | sort -u | grep -v -e "$KDM/include$" -e "/include/linux$" -e "/include/asm$" -e "/include/uapi")
-          VCNT=0
-          for d in $VHDRS; do
-            KCFLAGS="$KCFLAGS -idirafter $d"
-            VCNT=$((VCNT+1))
+          # 厂商各子目录的头目录：不能一个个 -idirafter（200+ 个会触发
+          # "Argument list too long"），改成建一个扁平的符号链接头目录，
+          # 整体只加一个 -idirafter（排在系统头之后，不抢 mainline 的同名头）。
+          VHDR="$HOME/vhdr"
+          rm -rf "$VHDR"; mkdir -p "$VHDR"
+          find "$KDM" -name '*.h' -printf '%h\n' 2>/dev/null | sort -u | while read -r d; do
+            ln -sfn "$d" "$VHDR/$(basename "$d")" 2>/dev/null || true
           done
-          echo "vendor header dirs: $VCNT"
+          find "$KDM" -name '*.h' 2>/dev/null | while read -r f; do
+            b=$(basename "$f")
+            [ -e "$VHDR/$b" ] || ln -s "$f" "$VHDR/$b" 2>/dev/null || true
+          done
+          echo "vhdr 条目: $(ls -1 "$VHDR" | wc -l)"
+          KCFLAGS="$KCFLAGS -idirafter $VHDR"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
           # 这个前缀由 Kleaf 算好 export 出去；纯 kbuild 必须自己给，
           # 否则厂商 Kconfig 一条都不 source，厂商符号全被丢掉、一个文件都不编。
