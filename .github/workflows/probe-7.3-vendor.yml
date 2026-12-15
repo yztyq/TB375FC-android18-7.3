@@ -49,7 +49,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends git curl ca-certificates python3 rsync cpio bc bison flex \
-            libssl-dev libelf-dev zip unzip xz-utils lz4 device-tree-compiler build-essential
+            libssl-dev libelf-dev libdw-dev pahole zip unzip xz-utils lz4 device-tree-compiler build-essential
           df -h /
 
       - name: 3a 恢复 Kleaf 工作区缓存（省掉每轮 20 分钟 repo sync）
