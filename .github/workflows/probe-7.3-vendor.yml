@@ -191,7 +191,7 @@ jobs:
             esac
           done
           case "$src" in
-            *common-modules/mediatek*) exec clang "$@" -include "$PRELUDE" ;;
+            *common-modules/mediatek*) exec clang "$@" -Wno-error -include "$PRELUDE" ;;
           esac
           exec clang "$@"
           CCW
@@ -214,6 +214,13 @@ jobs:
           done
           echo "vhdr 条目: $(ls -1 "$VHDR" | wc -l)  悬空: $(find "$VHDR" -xtype l | wc -l)"
           KCFLAGS="$KCFLAGS -idirafter $VHDR"
+          # 7.3 把少数头改名/搬家：给厂商代码留一层路径转发垫片，放在最前面。
+          CINC="$HOME/compat_inc"
+          rm -rf "$CINC"; mkdir -p "$CINC/asm" "$CINC/net/page_pool"
+          printf '#include <linux/unaligned.h>\n' > "$CINC/asm/unaligned.h"
+          printf '#include <net/page_pool/types.h>\n#include <net/page_pool/helpers.h>\n' > "$CINC/net/page_pool.h"
+          KCFLAGS="-I$CINC $KCFLAGS"
+          echo "compat_inc: $(find "$CINC" -type f | wc -l) 个垫片"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
           # 这个前缀由 Kleaf 算好 export 出去；纯 kbuild 必须自己给，
           # 否则厂商 Kconfig 一条都不 source，厂商符号全被丢掉、一个文件都不编。
