@@ -252,12 +252,17 @@ jobs:
               # clang 16+ 把这几类默认当硬错误（-Wno-error= 降不下来，实测无效）。
               # 厂商 6.1 代码量太大，先整类抑制让编译走下去；
               # 典型：remove 回调 int -> void（ABI 上安全，返回值被忽略）。
-              exec clang "$@" $VINC -Wno-error \
+              # 关键：厂商头必须排在 kbuild 自带 -I 的【前面】。
+              # 厂商的 include/linux/soc/mediatek/mtk_sip_svc.h 这类文件是
+              # 「同名但内容更全」的增补版（多了 MTK_SIP_TINYSYS_* 一堆 ID），
+              # 放在后面就会被 7.3 自己的同名头抢走，反过来报 undeclared。
+              exec clang $VINC "$@" -Wno-error \
                 -Wno-incompatible-function-pointer-types \
                 -Wno-int-conversion \
                 -Wno-incompatible-pointer-types \
                 -Wno-implicit-function-declaration \
                 -Wno-implicit-int \
+                -ferror-limit=80 \
                 -include "$PRELUDE" ;;
           esac
           exec clang "$@"
