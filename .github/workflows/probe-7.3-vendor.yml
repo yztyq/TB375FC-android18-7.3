@@ -180,14 +180,19 @@ jobs:
           # 用 CC 包装器，只对厂商树路径加 -include。
           cat > "$HOME/ccwrap.sh" <<'CCW'
           #!/bin/bash
-          # 注意 -include 的顺序：kbuild 自己也有 -include (kconfig.h/autoconf.h)，
-          # 我们的 prelude 必须排在它之后，否则 IS_ENABLED/CONFIG_* 还没定义。
+          # 只按【源文件路径】判断是不是厂商代码。
+          # 不能扫所有参数：全局 -I 里有厂商头路径，会让每个文件都命中。
+          # -include 必须排在 kbuild 自己的 -include(kconfig.h/autoconf.h) 之后。
           PRELUDE="$HOME/mtk73_prelude.h"
+          src=""
           for a in "$@"; do
             case "$a" in
-              *common-modules/mediatek*) exec clang "$@" -include "$PRELUDE" ;;
+              *.c|*.S) src="$a" ;;
             esac
           done
+          case "$src" in
+            *common-modules/mediatek*) exec clang "$@" -include "$PRELUDE" ;;
+          esac
           exec clang "$@"
           CCW
           chmod +x "$HOME/ccwrap.sh"
