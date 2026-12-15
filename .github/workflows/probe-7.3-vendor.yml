@@ -180,10 +180,12 @@ jobs:
           # 用 CC 包装器，只对厂商树路径加 -include。
           cat > "$HOME/ccwrap.sh" <<'CCW'
           #!/bin/bash
+          # 注意 -include 的顺序：kbuild 自己也有 -include (kconfig.h/autoconf.h)，
+          # 我们的 prelude 必须排在它之后，否则 IS_ENABLED/CONFIG_* 还没定义。
           PRELUDE="$HOME/mtk73_prelude.h"
           for a in "$@"; do
             case "$a" in
-              *common-modules/mediatek*) exec clang -include "$PRELUDE" "$@" ;;
+              *common-modules/mediatek*) exec clang "$@" -include "$PRELUDE" ;;
             esac
           done
           exec clang "$@"
@@ -212,7 +214,7 @@ jobs:
           ls "$KDM/Kconfig.ext" || true
 
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
-            KCFLAGS="$KCFLAGS" -j"$(nproc)" -k Image modules \
+            KCFLAGS="$KCFLAGS" -j"$(nproc)" -O -k Image modules \
             > "$HOME/probe.log" 2>&1 || echo "make failed (expected during probe)"
           echo "===== 关键失败行 ====="
           grep -nE 'error:|No such file|No rule to make|undefined reference|Error [0-9]+' "$HOME/probe.log" | tail -60 || true
