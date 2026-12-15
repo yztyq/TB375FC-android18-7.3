@@ -219,6 +219,11 @@ jobs:
           done
           case "$src" in
             *common-modules/mediatek*)
+              # 厂商代码大量用「同目录头」和「上一级头」的相对包含，
+              # 但 kbuild 不会把这些目录加进搜索路径（Kleaf 才会）。
+              # 按被编译源文件自己所在目录往上补三层 -I，只对这一条 TU 生效。
+              SD=$(dirname "$src")
+              VINC="$VINC -I$SD -I$SD/.. -I$SD/../.."
               # clang 16+ 把这几类默认当硬错误（-Wno-error= 降不下来，实测无效）。
               # 厂商 6.1 代码量太大，先整类抑制让编译走下去；
               # 典型：remove 回调 int -> void（ABI 上安全，返回值被忽略）。
