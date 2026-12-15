@@ -277,6 +277,16 @@ mtk73_devm_power_supply_get_by_phandle(struct device *dev, const char *property)
 #define drm_atomic_state_put			drm_atomic_commit_put
 #define __drm_atomic_state_free			__drm_atomic_commit_free
 #endif /* CONFIG_DRM */
+/* ---------- SPI：struct spi_master 已彻底消失 ----------
+ * 5.x 起 spi_master 只是 spi_controller 的兼容别名，7.3 把别名删了，
+ * 厂商 spi-mt65xx.c 仍写 struct spi_master / spi_alloc_master 等。
+ */
+#define spi_master			spi_controller
+#define spi_master_get			spi_controller_get
+#define spi_master_put			spi_controller_put
+#define spi_alloc_master		spi_alloc_controller
+#define spi_register_master		spi_register_controller
+#define devm_spi_register_master	devm_spi_register_controller
 /* ---------- IOMMU：struct iommu_fault_event 改名 struct iopf_fault ----------
  * 6.1: struct iommu_fault_event { struct iommu_fault fault; struct list_head list; };
  * 7.3（include/linux/iommu.h:124）:
