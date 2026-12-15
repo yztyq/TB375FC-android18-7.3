@@ -97,6 +97,9 @@ jobs:
           # 厂商 trace 头全是 __assign_str(dst, src) 两参数，就地削成单参数。
           python3 "$GITHUB_WORKSPACE/probe/fix_trace_assign.py" "$KDM"
 
+          # 厂商枚举与 7.3 主树撞名的（MEM_TYPE_MAX 撞 net/xdp.h），就地改名。
+          python3 "$GITHUB_WORKSPACE/probe/fix_enum_clash.py" "$KDM"
+
           # overlay：仓库里 overlay/ 下的文件按同路径覆盖到厂商树。
           # 厂商树 34.7 GB 不能进仓库，但我们真正改过的文件可以留档、可 diff、可回滚。
           # overlay 里的路径是从 kernel_device_modules-6.1 开始算的，
