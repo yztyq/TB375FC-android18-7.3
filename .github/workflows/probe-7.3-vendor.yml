@@ -93,6 +93,17 @@ jobs:
           # 7.3 的 Kconfig 解析器比 6.1 严，先把厂商树里的语法收紧点就地修掉
           python3 "$GITHUB_WORKSPACE/probe/fix_vendor.py" "$KDM"
 
+          # overlay：仓库里 overlay/ 下的文件按同路径覆盖到厂商树。
+          # 厂商树 34.7 GB 不能进仓库，但我们真正改过的文件可以留档、可 diff、可回滚。
+          if [ -d "$GITHUB_WORKSPACE/overlay" ]; then
+            n=$(find "$GITHUB_WORKSPACE/overlay" -type f | wc -l)
+            echo "overlay 文件数: $n"
+            if [ "$n" -gt 0 ]; then
+              cp -a "$GITHUB_WORKSPACE/overlay/." "$KDM/"
+              echo "overlay 已应用"
+            fi
+          fi
+
           # 7.3 的 common 树没有 build.config.*，厂商 in-tree 集成的挂载点只能自己补：
           # 在 drivers/Makefile 末尾挂 Makefile.ext，并给出它依赖的两个 make 变量
           # （6.1 是靠 build.config.mgk.aarch64 里的 env 提供的）。
