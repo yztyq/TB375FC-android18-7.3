@@ -188,13 +188,13 @@ jobs:
           export PATH="$TB_BIN:$PATH"
           clang --version | head -2
           $TB_BIN/ld.lld --version | head -1
-          KCFLAGS="-I$PWD/$KDM/include"
-          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/misc/mediatek/include"
-          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/misc/mediatek/include/mt-plat"
-          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/misc/mediatek/aee"
-          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/gpu/drm/mediatek/mediatek_v2"
-          KCFLAGS="$KCFLAGS -I$PWD/$KDM/drivers/dma-buf/heaps"
-          KCFLAGS="$KCFLAGS -Wno-error"
+          # 厂商头路径不能进全局 KCFLAGS：
+          # 7.3 主树自己也有 mt6363-regulator.c，一旦吃到厂商的 mt6363 头，
+          # 枚举 MT6363_ID_VBUCK* 重定义，把内核自己的驱动编崩（19 条）。
+          # 所以这些 -I 全部挪进 CC 包装器，只对厂商源文件生效。
+          export KDM_ABS="$HOME/k73/$KDM"
+          echo "KDM_ABS=$KDM_ABS"
+          KCFLAGS="-Wno-error"
           # 兼容层 prelude 不能全局 -include：prepare 阶段的 scripts/mod/*.c
           # 在 generated/ 头生成之前就编，会被 prelude 带崩。
           # 用 CC 包装器，只对厂商树路径加 -include。
@@ -204,6 +204,13 @@ jobs:
           # 不能扫所有参数：全局 -I 里有厂商头路径，会让每个文件都命中。
           # -include 必须排在 kbuild 自己的 -include(kconfig.h/autoconf.h) 之后。
           PRELUDE="$HOME/mtk73_prelude.h"
+          VINC="-I$KDM_ABS/include"
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/include"
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/include/mt-plat"
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/aee"
+          VINC="$VINC -I$KDM_ABS/drivers/gpu/drm/mediatek/mediatek_v2"
+          VINC="$VINC -I$KDM_ABS/drivers/dma-buf/heaps"
+          VINC="$VINC -idirafter $HOME/vhdr"
           src=""
           for a in "$@"; do
             case "$a" in
@@ -215,7 +222,7 @@ jobs:
               # clang 16+ 把这几类默认当硬错误（-Wno-error= 降不下来，实测无效）。
               # 厂商 6.1 代码量太大，先整类抑制让编译走下去；
               # 典型：remove 回调 int -> void（ABI 上安全，返回值被忽略）。
-              exec clang "$@" -Wno-error \
+              exec clang "$@" $VINC -Wno-error \
                 -Wno-incompatible-function-pointer-types \
                 -Wno-int-conversion \
                 -Wno-incompatible-pointer-types \
@@ -243,7 +250,7 @@ jobs:
             [ -e "$VHDR/$b" ] || ln -s "$(realpath "$f")" "$VHDR/$b" 2>/dev/null || true
           done
           echo "vhdr 条目: $(ls -1 "$VHDR" | wc -l)  悬空: $(find "$VHDR" -xtype l | wc -l)"
-          KCFLAGS="$KCFLAGS -idirafter $VHDR"
+          # 注意：vhdr 不再进全局 KCFLAGS，已挪进 CC 包装器的 VINC（只给厂商源文件）。
           # 7.3 把少数头改名/搬家：给厂商代码留一层路径转发垫片，放在最前面。
           CINC="$HOME/compat_inc"
           rm -rf "$CINC"; mkdir -p "$CINC/asm" "$CINC/net/page_pool"
