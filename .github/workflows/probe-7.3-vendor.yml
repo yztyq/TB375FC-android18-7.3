@@ -99,12 +99,18 @@ jobs:
 
           # overlay：仓库里 overlay/ 下的文件按同路径覆盖到厂商树。
           # 厂商树 34.7 GB 不能进仓库，但我们真正改过的文件可以留档、可 diff、可回滚。
+          # overlay 里的路径是从 kernel_device_modules-6.1 开始算的，
+          # 所以要铺到它的【父目录】common-modules/mediatek/ 下，
+          # 铺到 $KDM 会让文件多叠一层 kernel_device_modules-6.1/xxx 从而完全不生效。
           if [ -d "$GITHUB_WORKSPACE/overlay" ]; then
             n=$(find "$GITHUB_WORKSPACE/overlay" -type f | wc -l)
             echo "overlay 文件数: $n"
             if [ "$n" -gt 0 ]; then
-              cp -a "$GITHUB_WORKSPACE/overlay/." "$KDM/"
-              echo "overlay 已应用"
+              cp -a "$GITHUB_WORKSPACE/overlay/." "$KDM/../"
+              echo "overlay 已应用:"
+              find "$GITHUB_WORKSPACE/overlay" -type f | sed "s|$GITHUB_WORKSPACE/overlay/||" | while read -r r; do
+                test -f "$KDM/../$r" && echo "  OK $r" || echo "  MISS $r"
+              done
             fi
           fi
 
