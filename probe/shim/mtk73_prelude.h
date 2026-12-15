@@ -255,6 +255,28 @@ mtk73_devm_power_supply_get_by_phandle(struct device *dev, const char *property)
 	mtk73_devm_power_supply_get_by_phandle(dev, prop)
 #endif
 
+/* ---------- DRM：7.3 把 struct drm_atomic_state 整体改名 drm_atomic_commit ----------
+ * 依据 /root/k73/common/include/drm/drm_atomic.h：
+ *   struct drm_atomic_commit { kref ref; drm_device *dev; allow_modeset; ...
+ *                              crtcs; num_connector; connectors; private_objs;
+ *                              acquire_ctx; fake_commit; commit_work; }
+ * 字段布局与 6.1 的 drm_atomic_state 基本一致（新增 colorops/duplicated/checked/
+ * plane_color_pipeline），MTK 那套「把 base 当第一个成员塞进自己的 struct 再
+ * container_of 回来」的写法仍然成立，所以只做符号改名，不改结构。
+ * 函数同步改名：*_alloc/_clear/_init/_default_clear/_default_release/_get/_put，
+ * 以及 __drm_atomic_state_free -> __drm_atomic_commit_free。
+ */
+#if defined(CONFIG_DRM)
+#define drm_atomic_state			drm_atomic_commit
+#define drm_atomic_state_alloc			drm_atomic_commit_alloc
+#define drm_atomic_state_clear			drm_atomic_commit_clear
+#define drm_atomic_state_init			drm_atomic_commit_init
+#define drm_atomic_state_default_clear		drm_atomic_commit_default_clear
+#define drm_atomic_state_default_release	drm_atomic_commit_default_release
+#define drm_atomic_state_get			drm_atomic_commit_get
+#define drm_atomic_state_put			drm_atomic_commit_put
+#define __drm_atomic_state_free			__drm_atomic_commit_free
+#endif /* CONFIG_DRM */
 /* ---------- tracepoint：7.3 的 __assign_str 变成单参数 ----------
  * 6.1 写法：__assign_str(dst, src)
  * 7.3 写法：__assign_str(src)   （长度由 __string 自动记录）
