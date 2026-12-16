@@ -230,6 +230,12 @@ jobs:
           python3 "$GITHUB_WORKSPACE/probe/gen_aug_shims.py" \
             "$KDM/include/uapi" "$HOME/k73/common/include/uapi" "$AUGINC" || true
           echo "auginc 文件数: $(find "$AUGINC" -name '*.h' | wc -l)"
+          # -I 顺序不可靠（kbuild 自己的 -I 夹在中间，不同 TU 入口还不一样）。
+          # 再生成一个「强制厂商版优先」前置头：先 #undef 同名 guard，
+          # 再用绝对路径把厂商版拉进来，这样结构体/typedef/声明都不会丢。
+          python3 "$GITHUB_WORKSPACE/probe/gen_vprelude.py" \
+            "$KDM/include" "$HOME/k73/common/include" "$HOME/vprelude.h" || true
+          head -6 "$HOME/vprelude.h" 2>/dev/null || true
           KCFLAGS="-Wno-error"
           # 兼容层 prelude 不能全局 -include：prepare 阶段的 scripts/mod/*.c
           # 在 generated/ 头生成之前就编，会被 prelude 带崩。
@@ -240,6 +246,7 @@ jobs:
           # 不能扫所有参数：全局 -I 里有厂商头路径，会让每个文件都命中。
           # -include 必须排在 kbuild 自己的 -include(kconfig.h/autoconf.h) 之后。
           PRELUDE="$HOME/mtk73_prelude.h"
+          VPRELUDE="$HOME/vprelude.h"
           # 注意：包装器是【第 4 步】生成的，make 在【第 5 步】跑，
           # 跨步骤不继承 export 的环境变量 —— 之前用 $KDM_ABS 从环境取，
           # 到这里永远是空的，等于 -I/include、-I/drivers/... 全是不存在的路径，
@@ -281,6 +288,7 @@ jobs:
                 -Wno-implicit-function-declaration \
                 -Wno-implicit-int \
                 -ferror-limit=80 \
+                -include "$VPRELUDE" \
                 -include "$PRELUDE" ;;
           esac
           exec clang "$@"
