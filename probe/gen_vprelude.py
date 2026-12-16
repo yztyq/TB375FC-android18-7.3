@@ -42,6 +42,14 @@ def find_guard(path):
     return None
 
 
+SKIP_SUBSTR = (
+    '/rpmsg/',                 # 成员里直接用 struct rpmsg_device，前置会 4392 条 incomplete
+    'mediatek_v2/',            # 厂商 DRM 内部头，前置会连带 cmdq/drm 原型混战
+    '/drm/',
+    'mtk-cmdq',                # cmdq 另有专门前置（base + ext），这里不能碰：ext 和 base 共用 guard
+)
+
+
 def main():
     if len(sys.argv) != 4:
         print(__doc__)
@@ -63,7 +71,8 @@ def main():
             # rpmsg 系列的厂商头把 struct rpmsg_device/endpoint 直接当成员用，
             # 前置包含时基类还没定义，一次能炸出 4000+ 条 "field has incomplete type"。
             # 这类「不自洽」的头不能强制前置，交给普通 -I 顺序处理。
-            if '/rpmsg/' in rel.replace(os.sep, '/'):
+            rel_u = rel.replace(os.sep, '/')
+            if any(s in rel_u for s in SKIP_SUBSTR):
                 skipped.append(rel)
                 continue
             entries.append((rel, os.path.abspath(vpath), find_guard(vpath)))
