@@ -247,14 +247,18 @@ jobs:
           #ifdef __MTK_CMDQ_MAILBOX_H__
           #undef __MTK_CMDQ_MAILBOX_H__
           #endif
-          #include "$KDM/include/linux/mailbox/mtk-cmdq-mailbox.h"
+          #include "$HOME/k73/$KDM/include/linux/mailbox/mtk-cmdq-mailbox.h"
           #ifdef __MTK_CMDQ_H__
           #undef __MTK_CMDQ_H__
           #endif
-          #include "$KDM/include/linux/soc/mediatek/mtk-cmdq-ext.h"
+          #include "$HOME/k73/$KDM/include/linux/soc/mediatek/mtk-cmdq-ext.h"
           VPQ
           sed -i 's/^          //' "$HOME/vprelude_cmdq.h"
-          head -4 "$HOME/vprelude_cmdq.h"
+          head -8 "$HOME/vprelude_cmdq.h"
+          for f in "$HOME/k73/$KDM/include/linux/mailbox/mtk-cmdq-mailbox.h" \
+                   "$HOME/k73/$KDM/include/linux/soc/mediatek/mtk-cmdq-ext.h"; do
+            if [ -f "$f" ]; then echo "OK $f"; else echo "MISS $f"; fi
+          done
           KCFLAGS="-Wno-error"
           # 兼容层 prelude 不能全局 -include：prepare 阶段的 scripts/mod/*.c
           # 在 generated/ 头生成之前就编，会被 prelude 带崩。
