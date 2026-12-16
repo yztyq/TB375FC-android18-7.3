@@ -288,8 +288,8 @@ jobs:
                 -Wno-implicit-function-declaration \
                 -Wno-implicit-int \
                 -ferror-limit=80 \
-                -include "$VPRELUDE" \
-                -include "$PRELUDE" ;;
+                -include "$PRELUDE" \
+                -include "$VPRELUDE" ;;
           esac
           exec clang "$@"
           CCW
