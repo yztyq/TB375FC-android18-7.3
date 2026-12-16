@@ -236,6 +236,25 @@ jobs:
           python3 "$GITHUB_WORKSPACE/probe/gen_vprelude.py" \
             "$KDM/include" "$HOME/k73/common/include" "$HOME/vprelude.h" || true
           head -6 "$HOME/vprelude.h" 2>/dev/null || true
+          echo "vprelude 条目: $(grep -c '^/\* .* \*/$' "$HOME/vprelude.h" 2>/dev/null || echo 0)"
+          # CMDQ 单独处理：厂商 mtk-cmdq-ext.h 和 mtk-cmdq.h 共用 __MTK_CMDQ_H__ 这个 guard，
+          # 7.3 的 mtk-cmdq.h（4 参数 cmdq_pkt_write、没有 CMDQ_EQUAL）一旦先进，
+          # 厂商 ext 那份（5 参数带 mask、有 CMDQ_EQUAL/CMDQ_GREATER_THAN_AND_EQUAL）
+          # 就整份被跳过 —— 这就是 1154 条 "expected 4, have 5" + 360 条 "CMDQ_EQUAL undeclared"。
+          # 顺序必须是：厂商 mailbox 基类 -> 厂商 cmdq ext。
+          cat > "$HOME/vprelude_cmdq.h" <<VPQ
+          /* 自动生成：强制厂商 CMDQ API（5 参数 + 逻辑枚举）优先 */
+          #ifdef __MTK_CMDQ_MAILBOX_H__
+          #undef __MTK_CMDQ_MAILBOX_H__
+          #endif
+          #include "$KDM/include/linux/mailbox/mtk-cmdq-mailbox.h"
+          #ifdef __MTK_CMDQ_H__
+          #undef __MTK_CMDQ_H__
+          #endif
+          #include "$KDM/include/linux/soc/mediatek/mtk-cmdq-ext.h"
+          VPQ
+          sed -i 's/^          //' "$HOME/vprelude_cmdq.h"
+          head -4 "$HOME/vprelude_cmdq.h"
           KCFLAGS="-Wno-error"
           # 兼容层 prelude 不能全局 -include：prepare 阶段的 scripts/mod/*.c
           # 在 generated/ 头生成之前就编，会被 prelude 带崩。
@@ -289,6 +308,7 @@ jobs:
                 -Wno-implicit-int \
                 -ferror-limit=80 \
                 -include "$PRELUDE" \
+                -include "$HOME/vprelude_cmdq.h" \
                 -include "$VPRELUDE" ;;
           esac
           exec clang "$@"
