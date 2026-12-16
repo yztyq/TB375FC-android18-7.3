@@ -240,6 +240,12 @@ jobs:
           # 不能扫所有参数：全局 -I 里有厂商头路径，会让每个文件都命中。
           # -include 必须排在 kbuild 自己的 -include(kconfig.h/autoconf.h) 之后。
           PRELUDE="$HOME/mtk73_prelude.h"
+          # 注意：包装器是【第 4 步】生成的，make 在【第 5 步】跑，
+          # 跨步骤不继承 export 的环境变量 —— 之前用 $KDM_ABS 从环境取，
+          # 到这里永远是空的，等于 -I/include、-I/drivers/... 全是不存在的路径，
+          # 厂商头一个都没进过搜索路径（rpmb.h / tee / rpmsg 那些 incomplete 就是这个原因）。
+          # 所以这里自己算一份绝对路径，绝不依赖外部变量。
+          KDM_ABS="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
           VINC="-I$HOME/auginc"
           VINC="$VINC -I$KDM_ABS/include"
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/include"
