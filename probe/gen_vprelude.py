@@ -51,14 +51,22 @@ def main():
         print('vprelude: 源目录不存在，跳过 (%s / %s)' % (vroot, kroot))
         return 0
     entries = []
+    skipped = []
     for dirpath, _d, files in os.walk(vroot):
         for fn in files:
             if not fn.endswith('.h'):
                 continue
             vpath = os.path.join(dirpath, fn)
             rel = os.path.relpath(vpath, vroot)
-            if os.path.isfile(os.path.join(kroot, rel)):
-                entries.append((rel, os.path.abspath(vpath), find_guard(vpath)))
+            if not os.path.isfile(os.path.join(kroot, rel)):
+                continue
+            # rpmsg 系列的厂商头把 struct rpmsg_device/endpoint 直接当成员用，
+            # 前置包含时基类还没定义，一次能炸出 4000+ 条 "field has incomplete type"。
+            # 这类「不自洽」的头不能强制前置，交给普通 -I 顺序处理。
+            if '/rpmsg/' in rel.replace(os.sep, '/'):
+                skipped.append(rel)
+                continue
+            entries.append((rel, os.path.abspath(vpath), find_guard(vpath)))
     entries.sort()
     with open(outfile, 'w', encoding='utf-8') as f:
         f.write('/* 自动生成：强制厂商版同名头优先。勿手改。*/\n')
@@ -69,6 +77,8 @@ def main():
                 f.write('#ifdef %s\n#undef %s\n#endif\n' % (guard, guard))
             f.write('#include "%s"\n\n' % abspath.replace(os.sep, '/'))
     print('vprelude: 强制包含 %d 个厂商同名头 -> %s' % (len(entries), outfile))
+    if skipped:
+        print('vprelude: 跳过不自洽的头 %d 个: %s' % (len(skipped), ', '.join(skipped[:5])))
     return 0
 
 
