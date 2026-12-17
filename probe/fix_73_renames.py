@@ -55,8 +55,11 @@ RULES = [
     ("struct util_est 变量声明改成 u32", (".c", ".h"),
      r"\bstruct\s+util_est\s+(\w+)\s*=", r"unsigned int \1 =", None),
 
-    ("vb2_queue.num_buffers -> max_num_buffers（仅 mtk-vcodec）", (".c",),
-     r"\.num_buffers\b", ".max_num_buffers", "mtk-vcodec"),
+    ("vb2_queue.num_buffers -> max_num_buffers（含 -> 和 . 两种访问）", (".c", ".h"),
+     r"(->|\.)num_buffers\b", r"\1max_num_buffers", None),
+
+    ("class_create(THIS_MODULE, name) -> class_create(name)（7.3 去掉 owner 参数）", (".c", ".h"),
+     r"\bclass_create\s*\(\s*THIS_MODULE\s*,\s*", "class_create(", None),
 
     ("ALARMTIMER_NORESTART -> HRTIMER_NORESTART", (".c", ".h"),
      r"\bALARMTIMER_NORESTART\b", "HRTIMER_NORESTART", None),
