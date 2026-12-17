@@ -406,6 +406,10 @@ jobs:
                 # v1 那份没有 struct spm_req_sta_list，先进就把 v2 整份跳过。
                 # 只对 v2 的 TU，用绝对路径先把 v2 那份钉死。
                 *lpm/modules/debug/v2*) VFORCE="-include $HOME/vforce_lpm.h $VFORCE" ;;
+                # 反过来：vprelude 不再全局前置厂商 mt6397/rtc.h 之后，mt6397 驱动自己
+                # 反而拿到了 7.3 mainline 那份（struct mt6397_rtc 没有 spare、
+                # 也没有 RTC_REG 枚举，19 条）。这个 TU 就用绝对路径把厂商那份钉死。
+                *drivers/rtc/rtc-mt6397.c*) VFORCE="-include $KDM_ABS/include/linux/mfd/mt6397/rtc.h $VFORCE" ;;
               esac
               exec clang $VINC "$@" -Wno-error \
                 -Wno-incompatible-function-pointer-types \
