@@ -409,15 +409,22 @@ jobs:
             [ -e "$VHDR/$b" ] || ln -s "$(realpath "$f")" "$VHDR/$b" 2>/dev/null || true
           done
           echo "vhdr 条目: $(ls -1 "$VHDR" | wc -l)  悬空: $(find "$VHDR" -xtype l | wc -l)"
-          # 真正给编译用的是这个响应文件：每个头目录一条 -I，绝对路径、不合并、不限长度。
+          # 真正给编译用的是这个响应文件：每个头目录一条 -idirafter，绝对路径、不合并、不限长度。
+          # 必须是 -idirafter 而不是 -I：
+          #   -I 会把厂商目录排到 7.3 主树前面，7.3 自己的头里的引号包含
+          #   （如 linux/regulator/consumer.h 的 #include "regulator.h"）
+          #   就会被厂商同名文件抢走 —— #44 里 1450 条
+          #   'i2c-mtk.h' file not found 就是这么来的：
+          #   consumer.h -> 厂商 imgsensor 的 regulator.h -> imgsensor_i2c.h -> 缺 i2c-mtk.h。
+          #   -idirafter 永远排在所有 -I 之后，语义和厂商 Makefile.ext 原意一致。
           RSP="$HOME/vinc.rsp"
-          : > "$RSP"
+          : > "$RSP.abs"
           find "$KDM" -name '*.h' -printf '%h\n' 2>/dev/null | sort -u | while read -r d; do
             realpath "$d" >> "$RSP.abs" 2>/dev/null || true
           done
-          # 去重后转成 -I 行（clang 按出现顺序搜索，靠前的优先）
+          : > "$RSP"
           sort -u "$RSP.abs" 2>/dev/null | while read -r d; do
-            printf -- '-I%s\n' "$d" >> "$RSP"
+            printf -- '-idirafter %s\n' "$d" >> "$RSP"
           done
           rm -f "$RSP.abs"
           echo "vinc.rsp 头目录数: $(wc -l < "$RSP")"
