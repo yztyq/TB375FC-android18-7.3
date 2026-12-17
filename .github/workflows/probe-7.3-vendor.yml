@@ -200,6 +200,16 @@ jobs:
           grep -nE 'th_pressure|android_oem_data1|cpu_capacity|h_nr_runnable' "$C/kernel/sched/sched.h" 2>/dev/null | head -25 >> "$O"
           echo "=== struct sched_avg 字段 (7.3) ===" >> "$O"
           awk '/^struct sched_avg \{/,/^\};/' "$C/include/linux/sched.h" 2>/dev/null | head -60 >> "$O"
+          echo "=== 7.3 头存在性 ===" >> "$O"
+          for p in include/linux/rpmsg/mtk_rpmsg.h include/linux/min_heap.h lib/min_heap.h include/linux/tee_drv.h include/linux/thermal.h include/linux/blk-crypto-profile.h; do
+            if [ -f "$C/$p" ]; then echo "有 $p" >> "$O"; else echo "无 $p" >> "$O"; fi
+          done
+          echo "=== min_heap 定义位置 (7.3) ===" >> "$O"
+          grep -rn 'struct min_heap {' "$C/include" "$C/lib" 2>/dev/null | head -3 >> "$O"
+          echo "=== 7.3 rpmsg/mtk_rpmsg.h 的 guard ===" >> "$O"
+          grep -nE '^#ifndef|^#define' "$C/include/linux/rpmsg/mtk_rpmsg.h" 2>/dev/null | head -4 >> "$O"
+          echo "=== mtk-afe 里 .dai 用法（厂商）===" >> "$O"
+          grep -n '\.dai\b' "$V/sound/soc/mediatek/common/mtk-afe-platform-driver.c" 2>/dev/null | head -6 >> "$O"
           wc -l "$O"
           grep -c '^=====' "$O" || true
 
@@ -329,14 +339,25 @@ jobs:
           # 厂商头一个都没进过搜索路径（rpmb.h / tee / rpmsg 那些 incomplete 就是这个原因）。
           # 所以这里自己算一份绝对路径，绝不依赖外部变量。
           KDM_ABS="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          # 厂商头目录不能一个个 -I（200+ 个会触发 "Argument list too long"），
+          # 之前是用一个扁平软链目录 vhdr 兜的 —— 但扁平目录会把「同名头」
+          # 硬合成一个：树里几十个 common.h / protocol.h / trace.h，
+          # 到最后 tab 只剩一个，`#include "common.h"` 就指向了别的子系统的
+          # 同名文件。cpuqos 的 cpuqos_task_struct incomplete、lens 的
+          # stAF_MotorI2CSendCmd incomplete、tinysys 的 scmi_tinysys_status
+          # incomplete，一大半是这么来的。
+          # 改法：把所有头目录【原样、按绝对路径】写进一个 clang 参数响应文件
+          # （@file），既不受 arg 长度限制，也不再合并同名目录。
           VINC="-I$HOME/auginc"
+          if [ -f "$HOME/vinc.rsp" ]; then
+            VINC="$VINC @$HOME/vinc.rsp"
+          fi
           VINC="$VINC -I$KDM_ABS/include"
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/include"
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/include/mt-plat"
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/aee"
           VINC="$VINC -I$KDM_ABS/drivers/gpu/drm/mediatek/mediatek_v2"
           VINC="$VINC -I$KDM_ABS/drivers/dma-buf/heaps"
-          VINC="$VINC -idirafter $HOME/vhdr"
           src=""
           for a in "$@"; do
             case "$a" in
@@ -388,6 +409,18 @@ jobs:
             [ -e "$VHDR/$b" ] || ln -s "$(realpath "$f")" "$VHDR/$b" 2>/dev/null || true
           done
           echo "vhdr 条目: $(ls -1 "$VHDR" | wc -l)  悬空: $(find "$VHDR" -xtype l | wc -l)"
+          # 真正给编译用的是这个响应文件：每个头目录一条 -I，绝对路径、不合并、不限长度。
+          RSP="$HOME/vinc.rsp"
+          : > "$RSP"
+          find "$KDM" -name '*.h' -printf '%h\n' 2>/dev/null | sort -u | while read -r d; do
+            realpath "$d" >> "$RSP.abs" 2>/dev/null || true
+          done
+          # 去重后转成 -I 行（clang 按出现顺序搜索，靠前的优先）
+          sort -u "$RSP.abs" 2>/dev/null | while read -r d; do
+            printf -- '-I%s\n' "$d" >> "$RSP"
+          done
+          rm -f "$RSP.abs"
+          echo "vinc.rsp 头目录数: $(wc -l < "$RSP")"
           # 注意：vhdr 不再进全局 KCFLAGS，已挪进 CC 包装器的 VINC（只给厂商源文件）。
           # 7.3 把少数头改名/搬家：给厂商代码留一层路径转发垫片，放在最前面。
           CINC="$HOME/compat_inc"
