@@ -377,7 +377,11 @@ jobs:
               # 了 gud/600 的 public/GP/tee_client_api.h，导致 teec_context 少了
               # fd 字段、TEEC_Result 直接不存在（80 条）。
               for p in "$SD" "$SD/.." "$SD/../.." "$SD/../../.."; do
-                for sub in include common/include public include/uapi; do
+                # inc 是 MTK 厂商树最常见的私有头目录（lens 的 lens_info.h /
+                # lens_list.h 就在 main2/inc、main3/inc 下）。之前没列进来，
+                # `#include "lens_info.h"` 只能命中别的子目录里那份残缺副本，
+                # 于是 AFDRV_GT9772AF / AFDRV_AK7374AF 这类宏整片未定义（#55 里 28 条）。
+                for sub in include inc common/include public include/uapi; do
                   if [ -d "$p/$sub" ]; then VINC="$VINC -I$p/$sub"; fi
                 done
               done
