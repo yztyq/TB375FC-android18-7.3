@@ -371,6 +371,16 @@ jobs:
               # 按被编译源文件自己所在目录往上补三层 -I，只对这一条 TU 生效。
               SD=$(dirname "$src")
               VINC="$VINC -I$SD -I$SD/.. -I$SD/../.."
+              # 厂商每个模块自己的局部头目录（常见约定：include、common/include、
+              # public、include/uapi）。必须排在全局头目录前面，否则同名头会被
+              # 别的子系统抢走：#46 里 teei/510/tee 的 <tee_client_api.h> 就命中
+              # 了 gud/600 的 public/GP/tee_client_api.h，导致 teec_context 少了
+              # fd 字段、TEEC_Result 直接不存在（80 条）。
+              for p in "$SD" "$SD/.." "$SD/../.." "$SD/../../.."; do
+                for sub in include common/include public include/uapi; do
+                  if [ -d "$p/$sub" ]; then VINC="$VINC -I$p/$sub"; fi
+                done
+              done
               # clang 16+ 把这几类默认当硬错误（-Wno-error= 降不下来，实测无效）。
               # 厂商 6.1 代码量太大，先整类抑制让编译走下去；
               # 典型：remove 回调 int -> void（ABI 上安全，返回值被忽略）。
@@ -386,6 +396,7 @@ jobs:
                 -Wno-implicit-int \
                 -ferror-limit=80 \
                 -include "$PRELUDE" \
+                -include "$HOME/vforce.h" \
                 -include "$HOME/vprelude_cmdq.h" \
                 -include "$VPRELUDE" ;;
           esac
@@ -393,6 +404,14 @@ jobs:
           CCW
           chmod +x "$HOME/ccwrap.sh"
           cp "$GITHUB_WORKSPACE/probe/shim/mtk73_prelude.h" "$HOME/mtk73_prelude.h"
+          # 强制前置头：这两份东西靠 -I 顺序抢不过 7.3 的同名头，只能绝对路径先塞进来。
+          #   1) 厂商 include/linux/rpmsg/mtk_rpmsg.h：7.3 自带一份同名 mainline 版，
+          #      只有 mtk_rpmsg_device，没有 channel_info/endpoint；
+          #      谁先被包含谁的 guard 就生效，结果厂商结构体全成空壳（#46 里 61 条）。
+          #   2) linux/min_heap.h：7.3 整份删了，厂商 apusys 的 mdw.h 还在用 struct min_heap
+          #      （由 compat_inc 提供等价定义）。
+          printf '#include <linux/rpmsg.h>\n#include "%s/include/linux/rpmsg/mtk_rpmsg.h"\n#include <linux/min_heap.h>\n' \
+            "$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1" > "$HOME/vforce.h"
           # 厂商各子目录的头目录：不能一个个 -idirafter（200+ 个会触发
           # "Argument list too long"），改成建一个扁平的符号链接头目录，
           # 整体只加一个 -idirafter（排在系统头之后，不抢 mainline 的同名头）。
@@ -431,7 +450,8 @@ jobs:
             realpath "$d" >> "$RSP.abs" 2>/dev/null || true
           done
           printf '%s\n' "$(realpath "$KDM/drivers/tee/gud/600")" \
-                        "$(realpath "$KDM/drivers/tee/teei/510")" >> "$RSP.abs"
+                        "$(realpath "$KDM/drivers/tee/teei/510")" \
+                        "$(realpath "$KDM/drivers/misc/mediatek/geniezone/public")" >> "$RSP.abs"
           : > "$RSP"
           sort -u "$RSP.abs" 2>/dev/null | while read -r d; do
             printf -- '-idirafter %s\n' "$d" >> "$RSP"
