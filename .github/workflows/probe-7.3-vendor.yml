@@ -348,7 +348,7 @@ jobs:
           # incomplete，一大半是这么来的。
           # 改法：把所有头目录【原样、按绝对路径】写进一个 clang 参数响应文件
           # （@file），既不受 arg 长度限制，也不再合并同名目录。
-          VINC="-I$HOME/auginc"
+          VINC="-I$HOME/compat_inc -I$HOME/auginc"
           if [ -f "$HOME/vinc.rsp" ]; then
             VINC="$VINC @$HOME/vinc.rsp"
           fi
@@ -423,8 +423,9 @@ jobs:
           #      #46 里 61 条 incomplete 就是包含守卫被 7.3 那份先占住。
           KDMABS="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
           {
-            echo '#include <compat_min_heap_61.h>'
+            echo '#include <linux/min_heap.h>'
             echo '#include <linux/thermal.h>'
+            echo '#include <linux/circ_buf.h>'
             echo '#ifndef FREQUENCY_UTIL'
             echo '#define FREQUENCY_UTIL 0'
             echo '#endif'
@@ -498,9 +499,13 @@ jobs:
           # 垫片：先拉 7.3 的 <linux/rpmsg.h> 把 struct rpmsg_device 补全，再绝对路径包含厂商那份。
           printf '#ifndef __COMPAT_MTK_RPMSG_H\n#define __COMPAT_MTK_RPMSG_H\n#include <linux/rpmsg.h>\n#include "%s/include/linux/rpmsg/mtk_rpmsg.h"\n#endif\n' \
             "$(realpath "$KDM")" > "$CINC/linux/rpmsg/mtk_rpmsg.h"
-          # 注意：min_heap 不用垫片到 linux/ 下（会挡住 7.3 自己的头），
-          # 而是单独一份 compat_min_heap_61.h（6.1 API），由 vforce.h 直接包含。
-          cp "$GITHUB_WORKSPACE/probe/shim/compat_min_heap_61.h" "$CINC/compat_min_heap_61.h"
+          # 注意：min_heap 要放到 compat_inc 的 linux/ 下——
+          # 厂商 mdw_cmd.c 自己也会 #include <linux/min_heap.h>，
+          # 光靠 vforce.h 先包含一份 6.1 兼容头会和 7.3 的同名头撞成
+          # redefinition of 'min_heap_callbacks'（#49 里 30 条）。
+          # 只有让 compat_inc 排在 kbuild -I 前面，厂商 TU 才整个换到 6.1 版。
+          mkdir -p "$CINC/linux"
+          cp "$GITHUB_WORKSPACE/probe/shim/compat_min_heap_61.h" "$CINC/linux/min_heap.h"
           KCFLAGS="-I$CINC $KCFLAGS"
           echo "compat_inc: $(find "$CINC" -type f | wc -l) 个垫片"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
