@@ -47,6 +47,12 @@ SKIP_SUBSTR = (
     'mediatek_v2/',            # 厂商 DRM 内部头，前置会连带 cmdq/drm 原型混战
     '/drm/',
     'mtk-cmdq',                # cmdq 另有专门前置（base + ext），这里不能碰：ext 和 base 共用 guard
+    'mfd/mt6397/rtc.h',        # 7.3 自带同名头（mainline mt6397）。前置厂商版会全局注入
+                               # mtk_rtc_spare_enum / rtc_reg_set / struct mtk_rtc_data，
+                               # 于是 mt6685/rtc.h 整份被判重定义（#53 里 16 条），
+                               # 且 mt6685 驱动拿到的是 mt6397 的结构体
+                               # （no member 'chip_version'/'cali_reg_fields' 17 条）。
+                               # 这个头只给 mt6397 PMIC 用，6685 平台不需要全局前置。
 )
 
 
@@ -93,3 +99,4 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+
