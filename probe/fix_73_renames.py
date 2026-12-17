@@ -68,6 +68,10 @@ RULES = [
      r"\basoc_rtd_to_cpu\s*\(([^()]*)\)\s*->\s*dai\b",
      r"snd_soc_rtd_to_cpu(\1)", None),
 
+    ("asoc_rtd_to_cpu -> snd_soc_rtd_to_cpu（7.3 已删 asoc_ 版，snd_soc_ 版返回 struct snd_soc_dai *）",
+     (".c", ".h"),
+     r"\basoc_rtd_to_cpu\b", "snd_soc_rtd_to_cpu", "sound/soc/mediatek"),
+
     ("ALARMTIMER_NORESTART -> HRTIMER_NORESTART", (".c", ".h"),
      r"\bALARMTIMER_NORESTART\b", "HRTIMER_NORESTART", None),
 
