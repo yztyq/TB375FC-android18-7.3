@@ -104,6 +104,11 @@ jobs:
           # 厂商枚举与 7.3 主树撞名的（MEM_TYPE_MAX 撞 net/xdp.h），就地改名。
           python3 "$GITHUB_WORKSPACE/probe/fix_enum_clash.py" "$KDM"
 
+          # 7.3 对 sched / i2c / tee 的一批纯改名（rq 字段、util_est 拍平、
+          # cfs_rq 计数器、i2c_driver.probe_new 删除、teei 目录搬层）。
+          # 依据全部来自上一轮 clang 的 "did you mean ...?" 提示。
+          python3 "$GITHUB_WORKSPACE/probe/fix_73_renames.py" "$KDM"
+
           # overlay：仓库里 overlay/ 下的文件按同路径覆盖到厂商树。
           # 厂商树 34.7 GB 不能进仓库，但我们真正改过的文件可以留档、可 diff、可回滚。
           # overlay 里的路径是从 kernel_device_modules-6.1 开始算的，
@@ -159,6 +164,44 @@ jobs:
           filegroup(name = "probe_debug_min", srcs = ["kernel/configs/mgk_debug_min.config"])
           KDM_FG
           tail -3 "$KDM/BUILD.bazel"
+
+      - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
+        continue-on-error: true
+        run: |
+          C="$HOME/k73/common"
+          V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          O="$HOME/structs73.txt"
+          : > "$O"
+          body() {
+            name="$1"; base="$2"
+            pat=$(printf '%s' "$name" | sed 's/[][\\.*^$/]/\\&/g')
+            echo "===== $name @ $base =====" >> "$O"
+            grep -rlE "^$pat" "$base/include" "$base/drivers" "$base/sound" --include='*.h' 2>/dev/null | head -3 | while read -r f; do
+              echo "--- $f" >> "$O"
+              awk -v p="$name" 'index($0,p)==1{f=1} f{print} f&&/^};/{f=0}' "$f" | head -120 >> "$O"
+            done
+          }
+          body 'struct vb2_queue {' "$C"
+          body 'struct snd_soc_dai_link_component {' "$C"
+          body 'struct min_heap {' "$C"
+          body 'struct dma_fence {' "$C"
+          body 'struct i2c_driver {' "$C"
+          body 'struct sched_avg {' "$C"
+          body 'struct em_perf_domain {' "$C"
+          body 'struct cpuqos_task_struct {' "$V"
+          body 'struct mtk_rpmsg_channel_info {' "$V"
+          body 'struct mtk_rpmsg_device {' "$V"
+          body 'struct scmi_tinysys_status {' "$V"
+          body 'struct teec_uuid {' "$V"
+          body 'struct teec_shared_memory {' "$V"
+          body 'struct cmdq_pkt {' "$V"
+          body 'struct cmdq_pkt_buffer {' "$V"
+          echo "=== struct rq 关键字段 (7.3) ===" >> "$O"
+          grep -nE 'th_pressure|android_oem_data1|cpu_capacity|h_nr_runnable' "$C/kernel/sched/sched.h" 2>/dev/null | head -25 >> "$O"
+          echo "=== struct sched_avg 字段 (7.3) ===" >> "$O"
+          awk '/^struct sched_avg \{/,/^\};/' "$C/include/linux/sched.h" 2>/dev/null | head -60 >> "$O"
+          wc -l "$O"
+          grep -c '^=====' "$O" || true
 
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         continue-on-error: true
@@ -242,12 +285,22 @@ jobs:
           # 厂商 ext 那份（5 参数带 mask、有 CMDQ_EQUAL/CMDQ_GREATER_THAN_AND_EQUAL）
           # 就整份被跳过 —— 这就是 1154 条 "expected 4, have 5" + 360 条 "CMDQ_EQUAL undeclared"。
           # 顺序必须是：厂商 mailbox 基类 -> 厂商 cmdq ext。
+          # 注意：厂商这里有两对「同 guard 的基类 + 扩展」头，
+          #   include/linux/mailbox/mtk-cmdq-mailbox{,-ext}.h  共用 __MTK_CMDQ_MAILBOX_H__
+          #   include/linux/soc/mediatek/mtk-cmdq{,-ext}.h     共用 __MTK_CMDQ_H__
+          # 真正定义了 struct cmdq_pkt_buffer、以及带 buf/sec_data/err_cb 的
+          # 完整 struct cmdq_pkt 的是【mailbox-ext】，不是 mailbox 基类。
+          # #40/#42 只前置了基类，于是所有 5 参数 ext 调用都落到「没有 buf 成员」的
+          # 残缺 cmdq_pkt 上：#42 里 144 条 incomplete cmdq_pkt_buffer、
+          # 32 条 no member 'buf'、24 条 'sec_data'、21 条 'err_cb'、
+          # 92 条 cmdq_mminfra_power/gce_cg 未定义、63 条 DISP_SLOT_SIZE 超限
+          # 全部是这一个原因。这里改成直接前置 -ext。
           cat > "$HOME/vprelude_cmdq.h" <<VPQ
-          /* 自动生成：强制厂商 CMDQ API（5 参数 + 逻辑枚举）优先 */
+          /* 自动生成：强制厂商 CMDQ 完整实现（含 cmdq_pkt_buffer / mminfra 回调）优先 */
           #ifdef __MTK_CMDQ_MAILBOX_H__
           #undef __MTK_CMDQ_MAILBOX_H__
           #endif
-          #include "$HOME/k73/$KDM/include/linux/mailbox/mtk-cmdq-mailbox.h"
+          #include "$HOME/k73/$KDM/include/linux/mailbox/mtk-cmdq-mailbox-ext.h"
           #ifdef __MTK_CMDQ_H__
           #undef __MTK_CMDQ_H__
           #endif
@@ -255,7 +308,7 @@ jobs:
           VPQ
           sed -i 's/^          //' "$HOME/vprelude_cmdq.h"
           head -8 "$HOME/vprelude_cmdq.h"
-          for f in "$HOME/k73/$KDM/include/linux/mailbox/mtk-cmdq-mailbox.h" \
+          for f in "$HOME/k73/$KDM/include/linux/mailbox/mtk-cmdq-mailbox-ext.h" \
                    "$HOME/k73/$KDM/include/linux/soc/mediatek/mtk-cmdq-ext.h"; do
             if [ -f "$f" ]; then echo "OK $f"; else echo "MISS $f"; fi
           done
@@ -386,6 +439,7 @@ jobs:
           cp -v "$HOME/probe.log" "$OUT/probe.log" || true
           cp -v "$HOME/merge.log" "$OUT/" || true
           cp -v "$GITHUB_WORKSPACE/probe-census.txt" "$OUT/" || true
+          cp -v "$HOME/structs73.txt" "$OUT/" || true
           {
             echo "manifest=${{ inputs.manifest_branch }}"
             head -4 "$HOME/k73/common/Makefile" 2>/dev/null
