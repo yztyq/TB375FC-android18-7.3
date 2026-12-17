@@ -396,6 +396,16 @@ jobs:
               case "$src" in
                 *drivers/soc/mediatek*|*drivers/rpmsg*) VFORCE="$VFORCE -include $HOME/vforce_rpmsg.h" ;;
                 *pgboost*) VFORCE="$VFORCE -include $HOME/vforce_pgboost.h" ;;
+                # rtc-mt6685.c 这两份 rtc 头同名枚举撞车（mtk_rtc_spare_enum /
+                # rtc_reg_set / mtk_rtc_data 全重定义），而且 mt6397 那份先进，
+                # 导致 mt6685 自己的 struct mtk_rtc_data 被整份跳过
+                # （no member named 'single_read_write_is_supported'）。
+                # mt6685 驱动不需要 mt6397 的任何东西，直接把这个 guard 预定义掉。
+                *drivers/rtc/rtc-mt6685.c*) VFORCE="$VFORCE -D_LINUX_MFD_MT6397_RTC_H_" ;;
+                # lpm debug 有 v1/v2/mt6897 多份 lpm_dbg_logger.h 共用同一个 guard，
+                # v1 那份没有 struct spm_req_sta_list，先进就把 v2 整份跳过。
+                # 只对 v2 的 TU，用绝对路径先把 v2 那份钉死。
+                *lpm/modules/debug/v2*) VFORCE="-include $HOME/vforce_lpm.h $VFORCE" ;;
               esac
               exec clang $VINC "$@" -Wno-error \
                 -Wno-incompatible-function-pointer-types \
@@ -453,6 +463,16 @@ jobs:
             echo '#define kimage_vaddr ((unsigned long)_text)'
             echo '#endif'
           } > "$HOME/vforce_pgboost.h"
+          # lpm debug v2：树里 v1/v2/mt6897 几份 lpm_dbg_logger.h 共用 __LPM_DBG_LOGGER_H__，
+          # 只有 v2 那份带 struct spm_req_sta_list / struct lpm_logger_mbrain_dbg_ops。
+          # 一旦别的副本先进（guard 被占住），v2 整份被跳过，就是 #52 里
+          # 29 条 incomplete spm_req_sta_list + 5 条 lpm_logger_mbrain。
+          {
+            echo '#include <linux/types.h>'
+            echo '#include <linux/rtc.h>'
+            echo '#include <linux/mutex.h>'
+            echo '#include "'"$KDMABS"'/drivers/misc/mediatek/lpm/modules/debug/v2/lpm_dbg_logger.h"'
+          } > "$HOME/vforce_lpm.h"
           # 厂商各子目录的头目录：不能一个个 -idirafter（200+ 个会触发
           # "Argument list too long"），改成建一个扁平的符号链接头目录，
           # 整体只加一个 -idirafter（排在系统头之后，不抢 mainline 的同名头）。
