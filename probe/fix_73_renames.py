@@ -83,6 +83,93 @@ RULES = [
 
     ("teec_uuid.clockSeqAndNode -> clock_seq_and_node", (".c", ".h"),
      r"\bclockSeqAndNode\b", "clock_seq_and_node", None),
+
+    # ---------------- #52：dma_fence / blk_crypto / em_perf / pinctrl / v4l2 ----------
+    # 7.3 的 struct dma_fence 把 lock 改成 union{extern_lock, inline_lock} + 访问器，
+    # 厂商 Timeline 实现里 container_of(fence->lock, ...) / spin_lock(fence->lock) 全走访问器。
+    ("struct dma_fence 的 fence->lock -> dma_fence_spinlock(fence)", (".c", ".h"),
+     r"\bfence\s*->\s*lock\b", "dma_fence_spinlock(fence)", "sync"),
+
+    ("struct dma_fence 的 dma_fence->lock -> dma_fence_spinlock(dma_fence)", (".c", ".h"),
+     r"\bdma_fence\s*->\s*lock\b", "dma_fence_spinlock(dma_fence)", "sync"),
+
+    # 7.3 的 blk_crypto_key 把 raw[] 改名成 bytes[]
+    ("blk_crypto_key.raw -> bytes", (".c", ".h"),
+     r"\bkey\s*->\s*raw\b", "key->bytes", "crypto"),
+
+    # 7.3 的 em_perf_domain 没有 table[] 了：em_table（RCU 指针）-> state[]
+    ("em_perf_domain->table[] -> mtk73_em_states(pd)[] (pbm)", (".c",),
+     r"([A-Za-z_]\w*(?:\s*->\s*[A-Za-z_]\w*)*)\s*->\s*table\s*\[",
+     r"mtk73_em_states(\1)[", "pbm/mtk_pbm"),
+
+    ("em_perf_domain->table[] -> mtk73_em_states(pd)[] (eas)", (".c",),
+     r"([A-Za-z_]\w*(?:\s*->\s*[A-Za-z_]\w*)*)\s*->\s*table\s*\[",
+     r"mtk73_em_states(\1)[", "sched/eas"),
+
+    ("em_perf_domain->table[] -> mtk73_em_states(pd)[] (core_ctl)", (".c",),
+     r"([A-Za-z_]\w*(?:\s*->\s*[A-Za-z_]\w*)*)\s*->\s*table\s*\[",
+     r"mtk73_em_states(\1)[", "sched/core_ctl"),
+
+    # 7.3 的 power_supply_desc 把 usb_types 数组 + num_usb_types 换成 u32 位图；
+    # 厂商还在按 6.1 写（赋值 + 初始化器 designator），直接把这两行删掉。
+    ("power_supply_desc.num_usb_types 赋值删掉", (".c",),
+     r"(?m)^[ \t]*[^\n=;]*\.num_usb_types\s*=[^;\n]*;[ \t]*\r?\n", "", "power/supply"),
+
+    ("power_supply_desc.usb_types 赋值删掉（6.1 是数组，7.3 是位图）", (".c",),
+     r"(?m)^[ \t]*[^\n=;]*\.usb_types\s*=[^;\n]*;[ \t]*\r?\n", "", "power/supply"),
+
+    ("power_supply_desc 初始化器里的 .num_usb_types designator 删掉", (".c",),
+     r"(?m)^[ \t]*\.num_usb_types\s*=[^,\n]*,[ \t]*\r?\n", "", "power/supply"),
+
+    ("power_supply_desc 初始化器里的 .usb_types designator 删掉", (".c",),
+     r"(?m)^[ \t]*\.usb_types\s*=[^,\n]*,[ \t]*\r?\n", "", "power/supply"),
+
+    # 7.3 的 pinctrl_gpio_direction_input/output 改成 (struct gpio_chip *, offset)
+    ("pinctrl_gpio_direction_input(chip->base + gpio) -> (chip, gpio)", (".c",),
+     r"pinctrl_gpio_direction_input\(\s*([A-Za-z_]\w*)\s*->\s*base\s*\+\s*([A-Za-z_]\w*)\s*\)",
+     r"pinctrl_gpio_direction_input(\1, \2)", "pinctrl"),
+
+    ("pinctrl_gpio_direction_output(chip->base + gpio) -> (chip, gpio)", (".c",),
+     r"pinctrl_gpio_direction_output\(\s*([A-Za-z_]\w*)\s*->\s*base\s*\+\s*([A-Za-z_]\w*)\s*\)",
+     r"pinctrl_gpio_direction_output(\1, \2)", "pinctrl"),
+
+    # 7.3 的 v4l2_fh_add/del 多了一个 struct file * 参数
+    ("v4l2_fh_add(fh) -> v4l2_fh_add(fh, file)", (".c",),
+     r"v4l2_fh_add\(\s*([^;()]*)\)\s*;", r"v4l2_fh_add(\1, file);", "mtk-vcodec"),
+
+    ("v4l2_fh_add(fh) -> v4l2_fh_add(fh, file) (jpeg)", (".c",),
+     r"v4l2_fh_add\(\s*([^;()]*)\)\s*;", r"v4l2_fh_add(\1, file);", "mtk-jpeg"),
+
+    ("v4l2_fh_add(fh) -> v4l2_fh_add(fh, file) (lens)", (".c",),
+     r"v4l2_fh_add\(\s*([^;()]*)\)\s*;", r"v4l2_fh_add(\1, file);", "lens/vcm"),
+
+    ("v4l2_fh_add(fh) -> v4l2_fh_add(fh, file) (flashlight)", (".c",),
+     r"v4l2_fh_add\(\s*([^;()]*)\)\s*;", r"v4l2_fh_add(\1, file);", "flashlight"),
+
+    ("v4l2_fh_del(fh) -> v4l2_fh_del(fh, file)", (".c",),
+     r"v4l2_fh_del\(\s*([^;()]*)\)\s*;", r"v4l2_fh_del(\1, file);", "mtk-vcodec"),
+
+    # 7.3 里 dma_set_max_seg_size() 返回 void，赋值给 int 会报错
+    ("dma_set_max_seg_size() 返回 void，去掉赋值", (".c",),
+     r"(?m)^([ \t]*)(\w+)\s*=\s*dma_set_max_seg_size\(",
+     r"\1\2 = 0;\n\1dma_set_max_seg_size(", None),
+
+    # mdp_event_common.h 的 CMDQ_SYNC_TOKEN_* 枚举成员和别处宏撞名，
+    # 进枚举前先把这些宏 undef 掉（值一样，不影响语义）。
+    ("mdp_event_common.h: 枚举前 undef 掉撞名的 CMDQ_SYNC_TOKEN_*", (".h",),
+     r"(?m)^([ \t]*)CMDQ_SYNC_TOKEN_VENC_INPUT_READY\s*=\s*645,",
+     "#undef CMDQ_SYNC_TOKEN_VENC_INPUT_READY\n"
+     "#undef CMDQ_SYNC_TOKEN_VENC_EOF\n"
+     "#undef CMDQ_SYNC_TOKEN_USER_0\n"
+     "#undef CMDQ_SYNC_TOKEN_USER_1\n"
+     "#undef CMDQ_SYNC_TOKEN_MSS\n"
+     "#undef CMDQ_SYNC_TOKEN_MSF\n"
+     "#undef CMDQ_SYNC_TOKEN_GPR_SET_0\n"
+     "#undef CMDQ_SYNC_TOKEN_GPR_SET_1\n"
+     "#undef CMDQ_SYNC_TOKEN_GPR_SET_2\n"
+     "#undef CMDQ_SYNC_TOKEN_GPR_SET_3\n"
+     "#undef CMDQ_SYNC_TOKEN_GPR_SET_4\n"
+     r"\1CMDQ_SYNC_TOKEN_VENC_INPUT_READY = 645,", "mdp_event_common.h"),
 ]
 
 
