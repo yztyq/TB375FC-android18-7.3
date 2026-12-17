@@ -61,6 +61,13 @@ RULES = [
     ("class_create(THIS_MODULE, name) -> class_create(name)（7.3 去掉 owner 参数）", (".c", ".h"),
      r"\bclass_create\s*\(\s*THIS_MODULE\s*,\s*", "class_create(", None),
 
+    ("静态 struct class 里的 .owner = THIS_MODULE 删掉（7.3 struct class 无 owner）", (".c",),
+     r"(?m)^[ \t]*\.owner\s*=\s*THIS_MODULE\s*,[ \t]*\r?\n", "", None),
+
+    ("asoc_rtd_to_cpu(rtd, n)->dai -> snd_soc_rtd_to_cpu(rtd, n)（7.3 后者直接返回 dai 指针）", (".c", ".h"),
+     r"\basoc_rtd_to_cpu\s*\(([^()]*)\)\s*->\s*dai\b",
+     r"snd_soc_rtd_to_cpu(\1)", None),
+
     ("ALARMTIMER_NORESTART -> HRTIMER_NORESTART", (".c", ".h"),
      r"\bALARMTIMER_NORESTART\b", "HRTIMER_NORESTART", None),
 
