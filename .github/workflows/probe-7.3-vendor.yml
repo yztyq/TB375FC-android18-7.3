@@ -388,6 +388,14 @@ jobs:
               # 厂商的 include/linux/soc/mediatek/mtk_sip_svc.h 这类文件是
               # 「同名但内容更全」的增补版（多了 MTK_SIP_TINYSYS_* 一堆 ID），
               # 放在后面就会被 7.3 自己的同名头抢走，反过来报 undeclared。
+              # 通用强制前置头（min_heap / thermal / em_perf flags）所有厂商 TU 都吃；
+              # 厂商版 rpmsg 头只在 drivers/soc/mediatek 和 drivers/rpmsg 下强制加，
+              # 否则它的 typedef ipi_handler_t 会和 mtk_vcu.h 里那份撞
+              # （#47 里 23 条 typedef redefinition 就是这么冒出来的）。
+              VFORCE="-include $HOME/vforce.h"
+              case "$src" in
+                *drivers/soc/mediatek*|*drivers/rpmsg*) VFORCE="$VFORCE -include $HOME/vforce_rpmsg.h" ;;
+              esac
               exec clang $VINC "$@" -Wno-error \
                 -Wno-incompatible-function-pointer-types \
                 -Wno-int-conversion \
@@ -396,7 +404,7 @@ jobs:
                 -Wno-implicit-int \
                 -ferror-limit=80 \
                 -include "$PRELUDE" \
-                -include "$HOME/vforce.h" \
+                $VFORCE \
                 -include "$HOME/vprelude_cmdq.h" \
                 -include "$VPRELUDE" ;;
           esac
@@ -404,14 +412,30 @@ jobs:
           CCW
           chmod +x "$HOME/ccwrap.sh"
           cp "$GITHUB_WORKSPACE/probe/shim/mtk73_prelude.h" "$HOME/mtk73_prelude.h"
-          # 强制前置头：这两份东西靠 -I 顺序抢不过 7.3 的同名头，只能绝对路径先塞进来。
-          #   1) 厂商 include/linux/rpmsg/mtk_rpmsg.h：7.3 自带一份同名 mainline 版，
-          #      只有 mtk_rpmsg_device，没有 channel_info/endpoint；
-          #      谁先被包含谁的 guard 就生效，结果厂商结构体全成空壳（#46 里 61 条）。
-          #   2) linux/min_heap.h：7.3 整份删了，厂商 apusys 的 mdw.h 还在用 struct min_heap
-          #      （由 compat_inc 提供等价定义）。
-          printf '#include <linux/rpmsg.h>\n#include "%s/include/linux/rpmsg/mtk_rpmsg.h"\n#include <linux/min_heap.h>\n' \
-            "$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1" > "$HOME/vforce.h"
+          # 强制前置头（都是 7.3 与厂商"同名/顺序"打架的东西）：
+          #   1) linux/min_heap.h：7.3 其实有（common/include/linux/min_heap.h），
+          #      但厂商 apusys/mdw.h 没包含它，struct min_heap 字段就成了 incomplete。
+          #   2) linux/thermal.h：厂商 lpm 调试代码用 struct thermal_zone_device 指针，
+          #      没带 thermal 头就是 incomplete。
+          #   3) FREQUENCY_UTIL / ENERGY_UTIL：7.3 把 em_perf_domain 的标志位删了。
+          #   4) 单独的 vforce_rpmsg.h：厂商 include/linux/rpmsg/mtk_rpmsg.h，
+          #      7.3 自带一份同名 mainline（缺 channel_info/endpoint）。
+          #      #46 里 61 条 incomplete 就是包含守卫被 7.3 那份先占住。
+          KDMABS="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          {
+            echo '#include <linux/min_heap.h>'
+            echo '#include <linux/thermal.h>'
+            echo '#ifndef FREQUENCY_UTIL'
+            echo '#define FREQUENCY_UTIL 0'
+            echo '#endif'
+            echo '#ifndef ENERGY_UTIL'
+            echo '#define ENERGY_UTIL 0'
+            echo '#endif'
+          } > "$HOME/vforce.h"
+          {
+            echo '#include <linux/rpmsg.h>'
+            echo '#include "'"$KDMABS"'/include/linux/rpmsg/mtk_rpmsg.h"'
+          } > "$HOME/vforce_rpmsg.h"
           # 厂商各子目录的头目录：不能一个个 -idirafter（200+ 个会触发
           # "Argument list too long"），改成建一个扁平的符号链接头目录，
           # 整体只加一个 -idirafter（排在系统头之后，不抢 mainline 的同名头）。
@@ -446,6 +470,7 @@ jobs:
           # 所以：没选中的代从搜索路径里剔掉，选中的那一代把「版本根目录」补进去。
           find "$KDM" -name '*.h' -printf '%h\n' 2>/dev/null \
             | grep -v -E 'drivers/tee/(gud/(500|510)|teei/(500|600|610))/' \
+            | grep -v -E 'drivers/tee/gud/600/MobiCoreDriver/public/GP/' \
             | sort -u | while read -r d; do
             realpath "$d" >> "$RSP.abs" 2>/dev/null || true
           done
@@ -470,10 +495,8 @@ jobs:
           # 垫片：先拉 7.3 的 <linux/rpmsg.h> 把 struct rpmsg_device 补全，再绝对路径包含厂商那份。
           printf '#ifndef __COMPAT_MTK_RPMSG_H\n#define __COMPAT_MTK_RPMSG_H\n#include <linux/rpmsg.h>\n#include "%s/include/linux/rpmsg/mtk_rpmsg.h"\n#endif\n' \
             "$(realpath "$KDM")" > "$CINC/linux/rpmsg/mtk_rpmsg.h"
-          # min_heap：7.3 已整份删掉（include/ 下查不到 struct min_heap），
-          # 厂商 apusys 的 mdw.h:284 还留着一个 struct min_heap 字段，只能给个等价定义。
-          printf '#ifndef __COMPAT_LINUX_MIN_HEAP_H\n#define __COMPAT_LINUX_MIN_HEAP_H\n/* 6.1 include/linux/min_heap.h 的结构布局，7.3 已移除该头 */\nstruct min_heap {\n\tvoid *data;\n\tunsigned int nr;\n\tunsigned int size;\n};\n#endif\n' \
-            > "$CINC/linux/min_heap.h"
+          # 注意：min_heap 不用再给垫片了——7.3 自己有 common/include/linux/min_heap.h，
+          # 之前判断"已删除"是采样漏了。现在由 vforce.h 直接 #include 真头。
           KCFLAGS="-I$CINC $KCFLAGS"
           echo "compat_inc: $(find "$CINC" -type f | wc -l) 个垫片"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
