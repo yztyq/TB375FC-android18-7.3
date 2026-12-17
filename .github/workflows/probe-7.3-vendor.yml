@@ -395,6 +395,7 @@ jobs:
               VFORCE="-include $HOME/vforce.h"
               case "$src" in
                 *drivers/soc/mediatek*|*drivers/rpmsg*) VFORCE="$VFORCE -include $HOME/vforce_rpmsg.h" ;;
+                *pgboost*) VFORCE="$VFORCE -include $HOME/vforce_pgboost.h" ;;
               esac
               exec clang $VINC "$@" -Wno-error \
                 -Wno-incompatible-function-pointer-types \
@@ -426,6 +427,12 @@ jobs:
             echo '#include <linux/min_heap.h>'
             echo '#include <linux/thermal.h>'
             echo '#include <linux/circ_buf.h>'
+            echo '#include <linux/energy_model.h>'
+            echo 'static inline struct em_perf_state *mtk73_em_states(struct em_perf_domain *pd)'
+            echo '{'
+            echo '	struct em_perf_table *t = rcu_dereference(pd->em_table);'
+            echo '	return t ? t->state : NULL;'
+            echo '}'
             echo '#ifndef FREQUENCY_UTIL'
             echo '#define FREQUENCY_UTIL 0'
             echo '#endif'
@@ -437,6 +444,15 @@ jobs:
             echo '#include <linux/rpmsg.h>'
             echo '#include "'"$KDMABS"'/include/linux/rpmsg/mtk_rpmsg.h"'
           } > "$HOME/vforce_rpmsg.h"
+          # pgboost 的 ksym.c 用 kimage_vaddr 去比 kallsyms_relative_base，
+          # 7.3 里没这个符号了（KASLR 后它就是 _text 的运行期地址）。
+          # 只给 pgboost 单独前置，避免全局 #define 撞到别处的同名声明。
+          {
+            echo 'extern char _text[];'
+            echo '#ifndef kimage_vaddr'
+            echo '#define kimage_vaddr ((unsigned long)_text)'
+            echo '#endif'
+          } > "$HOME/vforce_pgboost.h"
           # 厂商各子目录的头目录：不能一个个 -idirafter（200+ 个会触发
           # "Argument list too long"），改成建一个扁平的符号链接头目录，
           # 整体只加一个 -idirafter（排在系统头之后，不抢 mainline 的同名头）。
