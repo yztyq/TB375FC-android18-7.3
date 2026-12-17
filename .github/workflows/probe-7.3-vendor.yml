@@ -423,7 +423,7 @@ jobs:
           #      #46 里 61 条 incomplete 就是包含守卫被 7.3 那份先占住。
           KDMABS="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
           {
-            echo '#include <linux/min_heap.h>'
+            echo '#include <compat_min_heap_61.h>'
             echo '#include <linux/thermal.h>'
             echo '#ifndef FREQUENCY_UTIL'
             echo '#define FREQUENCY_UTIL 0'
@@ -468,9 +468,12 @@ jobs:
           # 厂商代码里的半路径包含（如 mcloadformat.h 的 #include "MobiCoreDriver/public/mc_user.h"）
           # 就会命中 500 那份，和 600 自己那份撞成 redefinition —— #45 里 300 条就是这么来的。
           # 所以：没选中的代从搜索路径里剔掉，选中的那一代把「版本根目录」补进去。
+          # 注意 grep 的坑：-printf '%h' 输出的是"目录、无结尾斜杠"，
+          # 所以正则结尾千万别带 /，否则一条都匹配不上（#48 里 gud GP 没剔掉就是这个原因）。
           find "$KDM" -name '*.h' -printf '%h\n' 2>/dev/null \
-            | grep -v -E 'drivers/tee/(gud/(500|510)|teei/(500|600|610))/' \
-            | grep -v -E 'drivers/tee/gud/600/MobiCoreDriver/public/GP/' \
+            | grep -v -E 'drivers/tee/gud/(500|510)(/|$)' \
+            | grep -v -E 'drivers/tee/teei/(500|600|610)(/|$)' \
+            | grep -v -E 'drivers/tee/gud/600/MobiCoreDriver/public/GP(/|$)' \
             | sort -u | while read -r d; do
             realpath "$d" >> "$RSP.abs" 2>/dev/null || true
           done
@@ -495,8 +498,9 @@ jobs:
           # 垫片：先拉 7.3 的 <linux/rpmsg.h> 把 struct rpmsg_device 补全，再绝对路径包含厂商那份。
           printf '#ifndef __COMPAT_MTK_RPMSG_H\n#define __COMPAT_MTK_RPMSG_H\n#include <linux/rpmsg.h>\n#include "%s/include/linux/rpmsg/mtk_rpmsg.h"\n#endif\n' \
             "$(realpath "$KDM")" > "$CINC/linux/rpmsg/mtk_rpmsg.h"
-          # 注意：min_heap 不用再给垫片了——7.3 自己有 common/include/linux/min_heap.h，
-          # 之前判断"已删除"是采样漏了。现在由 vforce.h 直接 #include 真头。
+          # 注意：min_heap 不用垫片到 linux/ 下（会挡住 7.3 自己的头），
+          # 而是单独一份 compat_min_heap_61.h（6.1 API），由 vforce.h 直接包含。
+          cp "$GITHUB_WORKSPACE/probe/shim/compat_min_heap_61.h" "$CINC/compat_min_heap_61.h"
           KCFLAGS="-I$CINC $KCFLAGS"
           echo "compat_inc: $(find "$CINC" -type f | wc -l) 个垫片"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
