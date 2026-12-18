@@ -370,13 +370,26 @@ jobs:
               # 但 kbuild 不会把这些目录加进搜索路径（Kleaf 才会）。
               # 按被编译源文件自己所在目录往上补三层 -I，只对这一条 TU 生效。
               SD=$(dirname "$src")
-              VINC="$VINC -I$SD -I$SD/.. -I$SD/../.."
+              # kbuild 在 $HOME/out_k 里起编译器 / 也可能在 srctree 里，
+              # 相对路径不一定解得开（#56 里 inc/ 就是因此完全没生效）。
+              # 依次试 当前目录 / srctree / objtree，落到真实存在的那个再转绝对路径。
+              SDABS=""
+              for r in "" "$HOME/k73" "$HOME/k73/common" "$HOME/out_k"; do
+                if [ -d "${r:+$r/}$SD" ]; then SDABS=$(cd "${r:+$r/}$SD" && pwd); break; fi
+              done
+              if [ -z "$SDABS" ]; then
+                SDABS="$KDM_ABS/$(printf '%s' "$src" | sed -e 's|.*kernel_device_modules-6.1/||' -e 's|/[^/]*$||')"
+              fi
+              case "$src" in
+                *lens*) echo "CCW-DBG lens src=$src pwd=$(pwd) SD=$SD SDABS=$SDABS" >&2 ;;
+              esac
+              VINC="$VINC -I$SDABS -I$SDABS/.. -I$SDABS/../.."
               # 厂商每个模块自己的局部头目录（常见约定：include、common/include、
               # public、include/uapi）。必须排在全局头目录前面，否则同名头会被
               # 别的子系统抢走：#46 里 teei/510/tee 的 <tee_client_api.h> 就命中
               # 了 gud/600 的 public/GP/tee_client_api.h，导致 teec_context 少了
               # fd 字段、TEEC_Result 直接不存在（80 条）。
-              for p in "$SD" "$SD/.." "$SD/../.." "$SD/../../.."; do
+              for p in "$SDABS" "$SDABS/.." "$SDABS/../.." "$SDABS/../../.."; do
                 # inc 是 MTK 厂商树最常见的私有头目录（lens 的 lens_info.h /
                 # lens_list.h 就在 main2/inc、main3/inc 下）。之前没列进来，
                 # `#include "lens_info.h"` 只能命中别的子目录里那份残缺副本，
@@ -397,6 +410,17 @@ jobs:
               # 否则它的 typedef ipi_handler_t 会和 mtk_vcu.h 里那份撞
               # （#47 里 23 条 typedef redefinition 就是这么冒出来的）。
               VFORCE="-include $HOME/vforce.h"
+              # lens：main / main2 / main3 各有自己的 inc/lens_info.h + lens_list.h，
+              # 三份共用同一个 guard（_MAIN_LENS_H / _LENS_LIST_H），谁先进谁锁死。
+              # 而 `#include "lens_info.h"` 只在 -I 命中，之前 main/inc 排在 main2/inc
+              # 前面（vinc.rsp 按字典序），main2/main3 拿到的是 main 那份，
+              # GT9772AF / AK7374AF / bu64748af_*_Main2 全变未声明（#55/#56 各 28 条）。
+              # 直接按 TU 用绝对路径把对的那份钉进 TU 最前面，与 -I 顺序无关。
+              case "$src" in
+                *lens/vcm/proprietary/main/main_lens.c*) VFORCE="-include $KDM_ABS/drivers/misc/mediatek/lens/vcm/proprietary/main/inc/lens_info.h $VFORCE" ;;
+                *lens/vcm/proprietary/main2/main2_lens.c*) VFORCE="-include $KDM_ABS/drivers/misc/mediatek/lens/vcm/proprietary/main2/inc/lens_info.h $VFORCE" ;;
+                *lens/vcm/proprietary/main3/main3_lens.c*) VFORCE="-include $KDM_ABS/drivers/misc/mediatek/lens/vcm/proprietary/main3/inc/lens_info.h $VFORCE" ;;
+              esac
               case "$src" in
                 *drivers/soc/mediatek*|*drivers/rpmsg*) VFORCE="$VFORCE -include $HOME/vforce_rpmsg.h" ;;
                 *pgboost*) VFORCE="$VFORCE -include $HOME/vforce_pgboost.h" ;;
