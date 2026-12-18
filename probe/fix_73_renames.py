@@ -215,6 +215,19 @@ RULES = [
     ("7.3 root_domain 无 vendor/oracle 数据槽 -> in_many_heavy_tasks=false", (".c",),
      r"\bin_many_heavy_tasks = rd->android_(?:vendor|oem)_data1\[0\];",
      "in_many_heavy_tasks = false;", "mediatek/sched"),
+
+    # ---------------- #60：fair.c 收尾 ----------------
+    # 7.3 里 min() 做严格符号检查：util(unsigned) 与 capacity_orig_of()+1 混比报 signedness error。
+    ("7.3 min() 有符号性冲突 -> min_t(unsigned long)", (".c",),
+     r"return min\(util, capacity_orig_of\(cpu\) \+ 1\);",
+     "return min_t(unsigned long, util, capacity_orig_of(cpu) + 1);",
+     "mediatek/sched"),
+
+    # ---------------- #60：UFS ----------------
+    # 7.3 的 ufshcd_hold() 只剩一个参数（原第二参数 bool 已被去掉）。
+    ("7.3 ufshcd_hold() 单参数 -> 去掉第二参数", (".c", ".h"),
+     r"\bufshcd_hold\(\s*([A-Za-z_][\w>.\-]*)\s*,\s*(?:true|false)\s*\)",
+     r"ufshcd_hold(\1)", "drivers/ufs"),
 ]
 
 
