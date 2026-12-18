@@ -196,6 +196,19 @@ jobs:
           body 'struct teec_shared_memory {' "$V"
           body 'struct cmdq_pkt {' "$V"
           body 'struct cmdq_pkt_buffer {' "$V"
+          body 'struct ufshcd_lrb {' "$C"
+          body 'struct ufs_dev_params {' "$C"
+          body 'struct ufs_dev_params {' "$V"
+          body 'struct scsi_host_template {' "$C"
+          body 'struct iommu_fault {' "$C"
+          echo "=== ufs_hba 关键字段 (7.3) ===" >> "$O"
+          grep -nE 'block_reqs|quirks' "$C/drivers/ufs/core/ufshcd.h" 2>/dev/null | head -25 >> "$O"
+          echo "=== UFS_DEVICE_QUIRK 全量 (7.3) ===" >> "$O"
+          grep -rnE '#define UFS_DEVICE_QUIRK_' "$C/drivers/ufs" 2>/dev/null | head -40 >> "$O"
+          echo "=== INTERRUPT_MASK 定义 (7.3) ===" >> "$O"
+          grep -rnE 'INTERRUPT_MASK_(RW|ALL)_VER' "$C/drivers/ufs" 2>/dev/null | head -20 >> "$O"
+          echo "=== scsi_host_template 里 rpm_ 相关 (7.3) ===" >> "$O"
+          grep -nE 'rpm_|autosuspend' "$C/include/scsi/scsi_host.h" 2>/dev/null | head -20 >> "$O"
           echo "=== struct rq 关键字段 (7.3) ===" >> "$O"
           grep -nE 'th_pressure|android_oem_data1|cpu_capacity|h_nr_runnable' "$C/kernel/sched/sched.h" 2>/dev/null | head -25 >> "$O"
           echo "=== struct sched_avg 字段 (7.3) ===" >> "$O"
@@ -481,6 +494,14 @@ jobs:
             echo '#ifndef MTK73_CPU_UTIL_ENUM'
             echo '#define MTK73_CPU_UTIL_ENUM'
             echo 'enum cpu_util_type { FREQUENCY_UTIL, ENERGY_UTIL };'
+            echo '#endif'
+            # 7.3 UFS：DELAY_AFTER_LPM 这个 quirk 位没了，定义成 0 等于关掉该特性；
+            # RW_VER_10 的中断掩码并入 ALL_VER_11。
+            echo '#ifndef UFS_DEVICE_QUIRK_DELAY_AFTER_LPM'
+            echo '#define UFS_DEVICE_QUIRK_DELAY_AFTER_LPM 0'
+            echo '#endif'
+            echo '#ifndef INTERRUPT_MASK_RW_VER_10'
+            echo '#define INTERRUPT_MASK_RW_VER_10 INTERRUPT_MASK_ALL_VER_11'
             echo '#endif'
           } > "$HOME/vforce.h"
           {
