@@ -475,11 +475,12 @@ jobs:
             echo '	struct em_perf_table *t = rcu_dereference(pd->em_table);'
             echo '	return t ? t->state : NULL;'
             echo '}'
-            echo '#ifndef FREQUENCY_UTIL'
-            echo '#define FREQUENCY_UTIL 0'
-            echo '#endif'
-            echo '#ifndef ENERGY_UTIL'
-            echo '#define ENERGY_UTIL 0'
+            # 7.3 只剩 enum cpu_util_type 的前向声明（em_perf_domain 标志位被删），
+            # 以前给的是两个宏，但厂商头里 mtk_cpu_util(..., enum cpu_util_type, ...)
+            # 参数类型仍不完整，调用点一律报 argument type incomplete。这里直接补全枚举。
+            echo '#ifndef MTK73_CPU_UTIL_ENUM'
+            echo '#define MTK73_CPU_UTIL_ENUM'
+            echo 'enum cpu_util_type { FREQUENCY_UTIL, ENERGY_UTIL };'
             echo '#endif'
           } > "$HOME/vforce.h"
           {

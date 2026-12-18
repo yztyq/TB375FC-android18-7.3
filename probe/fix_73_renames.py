@@ -32,7 +32,7 @@ RULES = [
      r"\b(?:thermal_pressure|th_pressure)\b", "hw_pressure", None),
 
     ("struct rq 的 android_vendor_data1 -> android_oem_data1（放过 tg->）", (".c", ".h"),
-     r"(?<!tg->)\bandroid_vendor_data1\b", "android_oem_data1", None),
+     r"(?<!tg->)(?<!rd->)\bandroid_vendor_data1\b", "android_oem_data1", None),
 
     ("cfs_rq 的 h_nr_running -> h_nr_runnable", (".c", ".h"),
      r"\bh_nr_running\b", "h_nr_runnable", None),
@@ -170,6 +170,40 @@ RULES = [
      "#undef CMDQ_SYNC_TOKEN_GPR_SET_3\n"
      "#undef CMDQ_SYNC_TOKEN_GPR_SET_4\n"
      r"\1CMDQ_SYNC_TOKEN_VENC_INPUT_READY = 645,", "mdp_event_common.h"),
+
+    # ---------------- #58：sched 厂商增强层 <> 7.3 核心结构 ----------------
+    # 7.3 把 sched_avg.util_est 拍平成 u32（值 = max(ewma, enqueued)），
+    # 厂商仍按 6.1 的 struct util_est 双字段用，且指针访问 ->util_est.xx 上面两条规则没覆盖。
+    ("->util_est.enqueued / ->util_est.ewma -> ->util_est", (".c", ".h"),
+     r"->util_est\.(?:enqueued|ewma)\b", "->util_est", None),
+
+    ("拍平后残留的 ue.ewma / ue.enqueued -> ue（仅厂商 sched）", (".c", ".h"),
+     r"\b(\w+)\.(?:ewma|enqueued)\b", r"\1", "mediatek/sched"),
+
+    ("struct util_est x; 栈变量 -> unsigned int x;", (".c", ".h"),
+     r"\bstruct\s+util_est\s+(\w+)\s*;", r"unsigned int \1;", None),
+
+    ("7.3 cfs_rq 无 nr_running（只剩 h_nr_runnable）", (".c", ".h"),
+     r"\b(cfs_rq|rq_cfs|my_q|tg_cfs)->nr_running\b", r"\1->h_nr_runnable", "mediatek/sched"),
+
+    ("7.3 cfs_rq 删掉 idle_h_nr_running：sched_idle_rq 判定退化为假", (".c", ".h"),
+     r"rq->nr_running\s*==\s*rq->cfs\.idle_h_nr_running\s*&&\s*\r?\n\s*rq->nr_running",
+     "0", "mediatek/sched"),
+
+    ("7.3 删掉 do_each_thread 旧语法 -> for_each_process_thread", (".c",),
+     r"\bdo_each_thread\b", "for_each_process_thread", "mediatek/sched"),
+
+    ("... while_each_thread(g, p); 收尾去掉", (".c",),
+     r"\}\s*while_each_thread\(\s*\w+\s*,\s*\w+\s*\);", "}", "mediatek/sched"),
+
+    ("attach_one_task 与核心同名 -> mtk_attach_one_task", (".c", ".h"),
+     r"\battach_one_task\b", "mtk_attach_one_task", "mediatek/sched"),
+
+    ("attach_task 与核心同名 -> mtk_attach_task", (".c", ".h"),
+     r"\battach_task\b", "mtk_attach_task", "mediatek/sched"),
+
+    ("css_tg 与核心同名 -> mtk_css_tg", (".c", ".h"),
+     r"\bcss_tg\b", "mtk_css_tg", "mediatek/sched"),
 ]
 
 
