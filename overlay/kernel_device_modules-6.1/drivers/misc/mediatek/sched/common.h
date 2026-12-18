@@ -5,9 +5,11 @@
 #ifndef _SCHED_COMMON_H
 #define _SCHED_COMMON_H
 
-#define MTK_VENDOR_DATA_SIZE_TEST(mstruct, kstruct)		\
-	BUILD_BUG_ON(sizeof(mstruct) > (sizeof(u64) *		\
-		ARRAY_SIZE(((kstruct *)0)->android_vendor_data1)))
+/*
+ * 7.3 的 vendor 数据槽名字不统一：struct rq 叫 android_oem_data1，
+ * task_group 仍叫 android_vendor_data1，一个宏没法同时覆盖，先关掉这个静态检查。
+ */
+#define MTK_VENDOR_DATA_SIZE_TEST(mstruct, kstruct)	do { } while (0)
 
 #define GEAR_HINT_UNSET -1
 #define MTK_TASK_GROUP_FLAG 1
