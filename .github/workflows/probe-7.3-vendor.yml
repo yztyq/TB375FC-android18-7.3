@@ -279,6 +279,7 @@ jobs:
       - name: 4e 采样 7.3 UFS 原型 / vendor hook / IOMMU domain（不参与编译）
         continue-on-error: true
         run: |
+          set +e
           C="$HOME/k73/common"
           O="$HOME/structs73.txt"
           echo "" >> "$O"
@@ -312,6 +313,40 @@ jobs:
           sed -n '210,265p' "$C/include/linux/io-pgtable.h" >> "$O"
           echo "=== 7.3 scsi_cmd_to_rq / scsi_cmd_to_driver ===" >> "$O"
           grep -rnE 'scsi_cmd_to_rq|scsi_cmd_to_driver' "$C/include/scsi/scsi_cmnd.h" | head -8 >> "$O"
+          wc -l "$O"
+
+      - name: 4f 采样 vendor hook 定义 / IOMMU domain / iopf_fault（不参与编译）
+        continue-on-error: true
+        run: |
+          set +e
+          C="$HOME/k73/common"
+          V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          O="$HOME/structs73.txt"
+          echo "" >> "$O"
+          echo "########## 4f 采样（#62） ##########" >> "$O"
+          echo "=== vendor hook: ufs 定义与调用点 ===" >> "$O"
+          grep -rn 'android_vh_ufs_send_command\|android_vh_ufs_compl_command' "$C/include" "$C/drivers/ufs" 2>/dev/null | head -20 >> "$O"
+          echo "=== include/trace/hooks 目录清单 ===" >> "$O"
+          ls "$C/include/trace/hooks" 2>/dev/null | head -60 >> "$O"
+          echo "=== ufs hook 头文件命中 ===" >> "$O"
+          grep -rln 'ufs_send_command' "$C/include" 2>/dev/null | head -5 >> "$O"
+          echo "=== struct iommu_domain 全文 ===" >> "$O"
+          awk '/^struct iommu_domain \{/,/^};/' "$C/include/linux/iommu.h" >> "$O"
+          echo "=== struct iopf_fault / iopf_group ===" >> "$O"
+          awk '/^struct iopf_fault \{/,/^};/' "$C/include/linux/iommu.h" >> "$O"
+          awk '/^struct iopf_group \{/,/^};/' "$C/include/linux/iommu.h" >> "$O"
+          echo "=== iommu fault handler 类型与注册 API ===" >> "$O"
+          grep -nE 'iommu_fault_handler_t|iommu_set_fault_handler|iommu_report_device_fault' "$C/include/linux/iommu.h" | head -20 >> "$O"
+          echo "=== iommu domain 申请 / ops 关键成员 ===" >> "$O"
+          grep -nE 'map_pages|unmap_pages|iommu_domain_alloc|iommu_paging_domain_alloc|probe_finalize|dev_iommu_ops|default_domain_ops' "$C/include/linux/iommu.h" | head -30 >> "$O"
+          echo "=== UFSHCD_PMC_POLICY 枚举 ===" >> "$O"
+          grep -rnE 'UFSHCD_PMC_POLICY' "$C/include/ufs/ufshcd.h" | head -10 >> "$O"
+          echo "=== ufshcd_config_pwr_mode 原型 ===" >> "$O"
+          grep -rn -A3 'int ufshcd_config_pwr_mode' "$C/include/ufs/ufshcd.h" | head -12 >> "$O"
+          echo "=== ufs_dev_params / get_pwr_dev_param 复查 ===" >> "$O"
+          grep -rn 'ufs_dev_params\|ufshcd_get_pwr_dev_param' "$C/include" "$C/drivers/ufs" | head -10 >> "$O"
+          echo "=== 厂商 mtk_iommu.c 里用到的 ops 字段 ===" >> "$O"
+          grep -nE 'pgsize_bitmap|io_pgtable_ops|fwspec->ops|iommu_fault' "$V/drivers/iommu/mtk_iommu.c" 2>/dev/null | head -25 >> "$O"
           wc -l "$O"
 
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
