@@ -228,6 +228,50 @@ RULES = [
     ("7.3 ufshcd_hold() 单参数 -> 去掉第二参数", (".c", ".h"),
      r"\bufshcd_hold\(\s*([A-Za-z_][\w>.\-]*)\s*,\s*(?:true|false)\s*\)",
      r"ufshcd_hold(\1)", "drivers/ufs"),
+
+    # ---------------- #61：UFS 厂商代码适配 7.3 ----------------
+    # ufshcd_lrb 里没有 cmd 了，trace 回调原来拿它当空指针护栏，改成判 lrbp 本身。
+    ("7.3 ufshcd_lrb 无 cmd：trace 回调改判 lrbp", (".c",),
+     r"if \(!lrbp->cmd\)\r?\n\t\treturn;",
+     "if (!lrbp)\n\t\treturn;", "drivers/ufs"),
+
+    # ufs_hba 里没有 scsi_block_reqs_cnt 了，计数器落到文件内 atomic。
+    ("7.3 ufs_hba 无 scsi_block_reqs_cnt：加文件内 atomic（utp）", (".c",),
+     r"static void ufs_mtk_scsi_unblock_requests\(struct ufs_hba \*hba\)",
+     "static atomic_t ufs_mtk_scsi_block_cnt = ATOMIC_INIT(0);\n\n"
+     "static void ufs_mtk_scsi_unblock_requests(struct ufs_hba *hba)",
+     "drivers/ufs/ufs-mediatek.c"),
+
+    ("7.3 ufs_hba 无 scsi_block_reqs_cnt：加文件内 atomic（mimic）", (".c",),
+     r"void ufsm_scsi_unblock_requests\(struct ufs_hba \*hba\)",
+     "static atomic_t ufsm_scsi_block_cnt = ATOMIC_INIT(0);\n\n"
+     "void ufsm_scsi_unblock_requests(struct ufs_hba *hba)",
+     "drivers/ufs/ufs-mediatek-mimic.c"),
+
+    ("... 引用改成 ufs_mtk_scsi_block_cnt", (".c",),
+     r"\bhba->scsi_block_reqs_cnt\b", "ufs_mtk_scsi_block_cnt",
+     "drivers/ufs/ufs-mediatek.c"),
+
+    ("... 引用改成 ufsm_scsi_block_cnt", (".c",),
+     r"\bhba->scsi_block_reqs_cnt\b", "ufsm_scsi_block_cnt",
+     "drivers/ufs/ufs-mediatek-mimic.c"),
+
+    # 7.3 的 scsi_host_template 是 const，模板自带的 rpm_autosuspend_delay 不可写，
+    # 改成对设备本身设 runtime PM 的 autosuspend 延迟（语义等价）。
+    ("7.3 hostt 变 const：rpm 延迟改走 pm_runtime", (".c",),
+     r"hba->host->hostt->rpm_autosuspend_delay = MTK_RPM_AUTOSUSPEND_DELAY_MS;",
+     "pm_runtime_set_autosuspend_delay(hba->dev, MTK_RPM_AUTOSUSPEND_DELAY_MS);",
+     "drivers/ufs"),
+
+    # ioctl/compat_ioctl 在 6.1 也是运行时往自己的模板里写，7.3 加个去 const 转型保持原语义。
+    ("7.3 hostt 变 const：ioctl 安装前转型", (".c",),
+     r"hba->host->hostt->(ioctl|compat_ioctl) =",
+     r"((struct scsi_host_template *)hba->host->hostt)->\1 =", "drivers/ufs"),
+
+    # 7.3 ufshcd_rpm_put() 返回 void，ise 里不能再 return 它。
+    ("7.3 ufshcd_rpm_put() 返回 void", (".c",),
+     r"return ufshcd_rpm_put\(hba\);",
+     "ufshcd_rpm_put(hba);\n\treturn 0;", "drivers/ufs"),
 ]
 
 
