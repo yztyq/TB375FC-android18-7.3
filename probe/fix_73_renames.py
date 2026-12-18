@@ -204,6 +204,17 @@ RULES = [
 
     ("css_tg 与核心同名 -> mtk_css_tg", (".c", ".h"),
      r"\bcss_tg\b", "mtk_css_tg", "mediatek/sched"),
+
+    # ---------------- #59：sched 收尾 ----------------
+    # 7.3 的 struct task_group 没有 se[]（组调度实体换实现），h_load 计算直接跳过。
+    ("7.3 task_group 无 se[]：update_cfs_rq_h_load 提前返回", (".c",),
+     r"struct sched_entity \*se = cfs_rq->tg->se\[cpu_of\(rq\)\];",
+     "struct sched_entity *se = NULL;\n\n\tif (!se)\n\t\treturn;", "mediatek/sched"),
+
+    # 7.3 的 struct root_domain 没有 vendor 数据槽，这个启发式退化为 false。
+    ("7.3 root_domain 无 vendor/oracle 数据槽 -> in_many_heavy_tasks=false", (".c",),
+     r"\bin_many_heavy_tasks = rd->android_(?:vendor|oem)_data1\[0\];",
+     "in_many_heavy_tasks = false;", "mediatek/sched"),
 ]
 
 
