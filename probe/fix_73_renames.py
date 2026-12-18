@@ -285,6 +285,51 @@ RULES = [
      r"ufshcd_config_pwr_mode\((\w+),\s*&(\w+)\)",
      r"ufshcd_config_pwr_mode(\1, &\2, UFSHCD_PMC_POLICY_DONT_FORCE)",
      "drivers/ufs"),
+
+    # ---------------- #63：7.3 vendor hook 传 cmd 不传 lrbp ----------------
+    # 7.3 的 trace_android_vh_ufs_send_command(hba, cmd) / _compl_command(hba, cmd)
+    # 第二参已是 struct scsi_cmnd *；厂商回调仍当 ufshcd_lrb * 用会读错内存。
+    ("7.3 ufs hook 改传 cmd：send_command 回调换签名", (".c",),
+     re.escape('static void ufs_mtk_trace_vh_send_command(void *data, struct ufs_hba *hba, struct ufshcd_lrb *lrbp)'),
+     'static void ufs_mtk_trace_vh_send_command(void *data, struct ufs_hba *hba, struct scsi_cmnd *cmd)', "drivers/ufs/ufs-mediatek.c"),
+    ("7.3 ufs hook 改传 cmd：send 回调改传 cmd", (".c",),
+     re.escape('ufs_mtk_btag_send_command(hba, lrbp);'),
+     'ufs_mtk_btag_send_command(hba, cmd);', "drivers/ufs/ufs-mediatek.c"),
+    ("7.3 ufs hook 改传 cmd：compl 回调换签名并去掉 lrbp->cmd", (".c",),
+     re.escape('static void ufs_mtk_trace_vh_compl_command(void *data, struct ufs_hba *hba, struct ufshcd_lrb *lrbp)\n{\n\tstruct scsi_cmnd *cmd = lrbp->cmd;\n'),
+     'static void ufs_mtk_trace_vh_compl_command(void *data, struct ufs_hba *hba, struct scsi_cmnd *cmd)\n{\n', "drivers/ufs/ufs-mediatek.c"),
+    ("7.3 ufs hook 改传 cmd：compl 回调改传 cmd 给 rpmb", (".c",),
+     re.escape('ufs_rpmb_vh_compl_command(hba, lrbp);'),
+     'ufs_rpmb_vh_compl_command(hba, cmd);', "drivers/ufs/ufs-mediatek.c"),
+    ("7.3 ufs hook 改传 cmd：compl 回调改传 cmd 给 btag", (".c",),
+     re.escape('ufs_mtk_btag_compl_command(hba, lrbp);'),
+     'ufs_mtk_btag_compl_command(hba, cmd);', "drivers/ufs/ufs-mediatek.c"),
+    ("7.3 btag send：签名换 cmd，去掉 lrbp->cmd", (".c",),
+     re.escape('void ufs_mtk_btag_send_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)\n{\n\tstruct ufs_mtk_host *host = ufshcd_get_variant(hba);\n\tstruct scsi_cmnd *cmd = lrbp->cmd;\n'),
+     'void ufs_mtk_btag_send_command(struct ufs_hba *hba, struct scsi_cmnd *cmd)\n{\n\tstruct ufs_mtk_host *host = ufshcd_get_variant(hba);\n', "drivers/ufs/ufs-mediatek-btag.c"),
+    ("7.3 btag send：task_tag 换成 blk-mq tag", (".c",),
+     re.escape('mtk_btag_ufs_send_command(lrbp->task_tag, qid, cmd);'),
+     'mtk_btag_ufs_send_command(scsi_cmd_to_rq(cmd)->tag, qid, cmd);', "drivers/ufs/ufs-mediatek-btag.c"),
+    ("7.3 btag compl：签名换 cmd，去掉 lrbp->cmd", (".c",),
+     re.escape('void ufs_mtk_btag_compl_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)\n{\n\tstruct ufs_mtk_host *host = ufshcd_get_variant(hba);\n\tstruct scsi_cmnd *cmd = lrbp->cmd;\n'),
+     'void ufs_mtk_btag_compl_command(struct ufs_hba *hba, struct scsi_cmnd *cmd)\n{\n\tstruct ufs_mtk_host *host = ufshcd_get_variant(hba);\n', "drivers/ufs/ufs-mediatek-btag.c"),
+    ("7.3 btag compl：task_tag 换成 blk-mq tag", (".c",),
+     re.escape('mtk_btag_ufs_transfer_req_compl(lrbp->task_tag, qid);'),
+     'mtk_btag_ufs_transfer_req_compl(scsi_cmd_to_rq(cmd)->tag, qid);', "drivers/ufs/ufs-mediatek-btag.c"),
+    ("7.3 btag.h：原型换 cmd", (".h",),
+     re.escape('void ufs_mtk_btag_compl_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp);\nvoid ufs_mtk_btag_send_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp);'),
+     'struct scsi_cmnd;\n\nvoid ufs_mtk_btag_compl_command(struct ufs_hba *hba, struct scsi_cmnd *cmd);\nvoid ufs_mtk_btag_send_command(struct ufs_hba *hba, struct scsi_cmnd *cmd);', "drivers/ufs/ufs-mediatek-btag.h"),
+    ("7.3 rpmb.h：原型换 cmd", (".h",),
+     re.escape('void ufs_rpmb_vh_compl_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp);'),
+     'struct scsi_cmnd;\nvoid ufs_rpmb_vh_compl_command(struct ufs_hba *hba, struct scsi_cmnd *cmd);', "drivers/ufs/ufs-mediatek-rpmb.h"),
+    ("7.3 rpmb：回调换签名，cmd 由 hook 传入", (".c",),
+     re.escape('void ufs_rpmb_vh_compl_command(struct ufs_hba *hba, struct ufshcd_lrb *lrbp)\n{\n\tstruct scsi_cmnd *cmd = lrbp->cmd;\n'),
+     'void ufs_rpmb_vh_compl_command(struct ufs_hba *hba, struct scsi_cmnd *cmd)\n{\n', "drivers/ufs/ufs-mediatek-rpmb.c"),
+
+    # 7.3 hook 改传 cmd 之后，send 回调里的空指针护栏也要跟着换成 cmd。
+    ("7.3 ufs hook 改传 cmd：send 回调护栏改判 cmd", (".c",),
+     r"if \(!lrbp\)\r?\n\t\treturn;",
+     "if (!cmd)\n\t\treturn;", "drivers/ufs/ufs-mediatek.c"),
 ]
 
 
