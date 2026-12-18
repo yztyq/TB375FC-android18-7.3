@@ -272,6 +272,19 @@ RULES = [
     ("7.3 ufshcd_rpm_put() 返回 void", (".c",),
      r"return ufshcd_rpm_put\(hba\);",
      "ufshcd_rpm_put(hba);\n\treturn 0;", "drivers/ufs"),
+
+    # ---------------- #62：UFS pre_pwr_change 重写 ----------------
+    # 7.3 删掉了 struct ufs_dev_params / ufshcd_init_pwr_dev_param / ufshcd_get_pwr_dev_param，
+    # 这里按“host 支持到 G5、device max 为上限”重写参数协商，语义等价。
+    ("7.3 无 ufs_dev_params：pre_pwr_change 参数协商重写", (".c",),
+     re.escape('\tstruct ufs_dev_params host_cap;\n\tint ret;\n\n\tufshcd_init_pwr_dev_param(&host_cap);\n\thost_cap.hs_rx_gear = UFS_HS_G5;\n\thost_cap.hs_tx_gear = UFS_HS_G5;\n\n\tif ((dev_max_params->pwr_rx == SLOW_MODE) ||\n\t\t(dev_max_params->pwr_tx == SLOW_MODE)) {\n\t\thost_cap.desired_working_mode = UFS_PWM_MODE;\n\t}\n\n\tret = ufshcd_get_pwr_dev_param(&host_cap,\n\t\t\t\t       dev_max_params,\n\t\t\t\t       dev_req_params);\n\tif (ret) {\n\t\tpr_info("%s: failed to determine capabilities\\n",\n\t\t\t__func__);\n\t}'),
+     '\tstruct ufs_pa_layer_attr host_cap = {\n\t\t.gear_rx = UFS_HS_G5,\n\t\t.gear_tx = UFS_HS_G5,\n\t};\n\tint ret;\n\n\tif ((dev_max_params->pwr_rx == SLOW_MODE) ||\n\t\t(dev_max_params->pwr_tx == SLOW_MODE)) {\n\t\thost_cap.pwr_rx = SLOW_MODE;\n\t\thost_cap.pwr_tx = SLOW_MODE;\n\t}\n\n\t/* 7.3 删掉了 ufshcd_get_pwr_dev_param()：按 host 上限与 device max 求交集 */\n\t*dev_req_params = *dev_max_params;\n\tdev_req_params->gear_rx = min_t(u32, dev_max_params->gear_rx, host_cap.gear_rx);\n\tdev_req_params->gear_tx = min_t(u32, dev_max_params->gear_tx, host_cap.gear_tx);\n\tif (host_cap.pwr_rx == SLOW_MODE || host_cap.pwr_tx == SLOW_MODE) {\n\t\tdev_req_params->pwr_rx = SLOW_MODE;\n\t\tdev_req_params->pwr_tx = SLOW_MODE;\n\t}', "drivers/ufs"),
+
+    # 7.3 的 ufshcd_config_pwr_mode() 多了第 3 个参数（PMC 策略）。
+    ("7.3 ufshcd_config_pwr_mode() 三参数 -> 补 PMC 策略", (".c",),
+     r"ufshcd_config_pwr_mode\((\w+),\s*&(\w+)\)",
+     r"ufshcd_config_pwr_mode(\1, &\2, UFSHCD_PMC_POLICY_DONT_FORCE)",
+     "drivers/ufs"),
 ]
 
 
