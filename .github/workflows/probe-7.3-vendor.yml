@@ -226,6 +226,56 @@ jobs:
           wc -l "$O"
           grep -c '^=====' "$O" || true
 
+      - name: 4d 采样 7.3 IOMMU / UFS / SCSI 新 API 面（不参与编译，只供离线比对）
+        continue-on-error: true
+        run: |
+          C="$HOME/k73/common"
+          O="$HOME/structs73.txt"
+          echo "" >> "$O"
+          echo "########## 4d API 面采样（#60） ##########" >> "$O"
+          body() {
+            name="$1"; base="$2"
+            pat=$(printf '%s' "$name" | sed 's/[][\\.*^$/]/\\&/g')
+            echo "===== $name @ $base =====" >> "$O"
+            grep -rlE "^$pat" "$base/include" "$base/drivers" --include='*.h' 2>/dev/null | head -3 | while read -r f; do
+              echo "--- $f" >> "$O"
+              awk -v p="$name" 'index($0,p)==1{f=1} f{print} f&&/^};/{f=0}' "$f" | head -160 >> "$O"
+            done
+          }
+          body 'struct iommu_ops {' "$C"
+          body 'struct iommu_domain_ops {' "$C"
+          body 'struct io_pgtable_ops {' "$C"
+          body 'struct iommu_fwspec {' "$C"
+          body 'struct iommu_fault_param {' "$C"
+          body 'struct iommu_fault_event {' "$C"
+          body 'struct iommu_fault_page_request {' "$C"
+          echo "=== IOMMU_FAULT 枚举 (7.3) ===" >> "$O"
+          grep -rnE 'IOMMU_FAULT_[A-Z_]+' "$C/include/linux/iommu.h" 2>/dev/null | head -20 >> "$O"
+          echo "=== iommu fault 上报 API (7.3) ===" >> "$O"
+          grep -rnE 'iommu_report_device_fault|iommu_set_fault_handler|iommu_dev_fault_handler_t|iommu_register_device_fault_handler' "$C/include/linux/iommu.h" 2>/dev/null | head -20 >> "$O"
+          echo "=== io-pgtable 的 map/unmap 家族 (7.3) ===" >> "$O"
+          grep -nE 'map_pages|unmap_pages|\bmap\b|\bunmap\b' "$C/include/linux/io-pgtable.h" 2>/dev/null | head -25 >> "$O"
+          echo "=== pgsize_bitmap 位置 (7.3) ===" >> "$O"
+          grep -rn 'pgsize_bitmap' "$C/include/linux/iommu.h" 2>/dev/null | head -15 >> "$O"
+          echo "=== enum iommu_dev_features (7.3) ===" >> "$O"
+          awk '/^enum iommu_dev_features/,/^};/' "$C/include/linux/iommu.h" 2>/dev/null | head -20 >> "$O"
+          echo "=== bus_type 里 dev_root / bus_type 全文 (7.3) ===" >> "$O"
+          grep -rn 'dev_root' "$C/include/linux/device/bus.h" "$C/drivers/base" 2>/dev/null | head -10 >> "$O"
+          echo "=== UFS 关键原型 (7.3) ===" >> "$O"
+          grep -rnE 'ufshcd_config_pwr_mode|ufshcd_hold\(|ufshcd_release\(|ufshcd_init_pwr_dev_param|ufshcd_get_pwr_dev_param|ufshcd_pending_cmds|ufshcd_wait_for_doorbell_clr|ufshcd_scsi_block_requests' "$C/include/ufs" "$C/drivers/ufs/core" 2>/dev/null | head -30 >> "$O"
+          body 'struct ufs_dev_params {' "$C"
+          body 'struct ufs_pa_layer_attr {' "$C"
+          body 'struct ufs_dev_info {' "$C"
+          echo "=== ufs_hba 里 block_reqs / rpm 相关 (7.3) ===" >> "$O"
+          grep -nE 'block_reqs|rpm_|autosuspend' "$C/include/ufs/ufshcd.h" 2>/dev/null | head -25 >> "$O"
+          echo "=== scsi_host 里 rpm / hostt 可写性 (7.3) ===" >> "$O"
+          grep -nE 'hostt|rpm_' "$C/include/scsi/scsi_host.h" 2>/dev/null | head -25 >> "$O"
+          echo "=== ufshcd_lrb cmd 替代物 (7.3) ===" >> "$O"
+          grep -nE 'lrbp->cmd|cmd_to_lrb|ufshcd_cmd|lrb\[.*\]\.cmd' "$C/drivers/ufs/core/ufshcd.c" 2>/dev/null | head -15 >> "$O"
+          echo "=== 7.3 UFS vendor 需要的 tag 访问 (7.3) ===" >> "$O"
+          grep -nE 'task_tag|command_type' "$C/include/ufs/ufshcd.h" 2>/dev/null | head -15 >> "$O"
+          wc -l "$O"
+
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         continue-on-error: true
         run: |
