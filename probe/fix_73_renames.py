@@ -371,8 +371,27 @@ RULES = [
     ("7.3 iommu 适配 mtk_iommu #13", (".c",),
      re.escape('\tif (!fwspec || fwspec->ops != &mtk_iommu_ops)\n\t\treturn;'),
      '\tif (!fwspec)\n\t\treturn;', "drivers/iommu/mtk_iommu.c"),
-]
 
+    # ---- #65 mtk-smmu-v3 / iommu_engine 7.3 适配 ----
+    ("7.3 smmu dev_feature 回调改用 unsigned int", (".c",),
+     'enum iommu_dev_features feat',
+     'unsigned int feat', "mtk-smmu-v3.c"),
+    ("7.3 smmu fault dump 去掉 event/adma_unrecov", (".c",),
+     '\\\t\\}\\ else\\ if\\ \\(flt\\->type\\ ==\\ IOMMU_FAULT_DMA_UNRECOV\\)\\ \\{\\\n\\\t\\\tpr_info\\("\\[%s\\]\\[unrecoverable\\ fault\\]\\ evt\\{\\[0\\]:0x%llx,\\ \\[1\\]:0x%llx,\\ \\[2\\]:0x%llx\\},\\ type:%d,\\ event\\{reason:0x%x,\\ flags:0x%x,\\ perm:0x%x,\\ addr:0x%llx,\\ pasid:0x%x\\}\\\\n",\\\n\\\t\\\t\\\tdev_name\\(master\\->dev\\),\\ evt\\[0\\],\\ evt\\[1\\],\\ evt\\[2\\],\\\n\\\t\\\t\\\tflt\\->type,\\ flt\\->event\\.reason,\\\n\\\t\\\t\\\tflt\\->event\\.flags,\\ flt\\->event\\.perm,\\\n\\\t\\\t\\\tflt\\->event\\.addr,\\ flt\\->event\\.pasid\\);\\\n\\\t\\}',
+     '\t} else {\n\t\tpr_info("[%s][fault] evt{[0]:0x%llx, [1]:0x%llx, [2]:0x%llx}, type:%d, prm{flags:0x%x, grpid:0x%x, perm:0x%x, addr:0x%llx, pasid:0x%x}\\\\n",\n\t\t\tdev_name(master->dev), evt[0], evt[1], evt[2],\n\t\t\tflt->type, flt->prm.flags,\n\t\t\tflt->prm.grpid, flt->prm.perm,\n\t\t\tflt->prm.addr, flt->prm.pasid);\n\t}', "mtk-smmu-v3.c"),
+    ("7.3 smmu fault_param 无 handler", (".c",),
+     '\\\t\\\t\\\tif\\ \\(!param\\ \\|\\|\\ !param\\->fault_param\\ \\|\\|\\ !param\\->fault_param\\->handler\\)\\ \\{',
+     '\t\t\tif (!param || !param->fault_param) {', "mtk-smmu-v3.c"),
+    ("7.3 engine 故障回调改用 domain 版签名", (".c",),
+     'static\\ int\\ default_iommu_fault_handler\\(struct\\ iommu_fault\\ \\*fault,\\ void\\ \\*cookie\\)\\\n\\{\\\n\\\tstruct\\ device\\ \\*dev;\\\n\\\tint\\ ret\\ =\\ 0;\\\n\\\n\\\tif\\ \\(!fault\\ \\|\\|\\ !cookie\\)\\\n\\\t\\\treturn\\ \\-EINVAL;\\\n\\\n\\\tdev\\ =\\ cookie;\\\n\\\n\\\tdev_info\\(dev,\\ "\\[%s\\]\\ dev:%s,\\ start\\\\n",\\ __func__,\\ dev_name\\(dev\\)\\);\\\n\\\n\\\tif\\ \\(fault\\->type\\ ==\\ IOMMU_FAULT_PAGE_REQ\\)\\ \\{\\\n\\\t\\\tdev_info\\(dev,\\\n\\\t\\\t\\\t\\ "\\[%s\\]\\[page\\ request\\ fault\\]\\ type:%d,\\ prm\\{flags:0x%x,\\ grpid:0x%x,\\ perm:0x%x,\\ addr:0x%llx,\\ pasid:0x%x\\}\\\\n",\\\n\\\t\\\t\\\t\\ __func__,\\ fault\\->type,\\ fault\\->prm\\.flags,\\\n\\\t\\\t\\\t\\ fault\\->prm\\.grpid,\\ fault\\->prm\\.perm,\\\n\\\t\\\t\\\t\\ fault\\->prm\\.addr,\\ fault\\->prm\\.pasid\\);\\\n\\\t\\}\\ else\\ if\\ \\(fault\\->type\\ ==\\ IOMMU_FAULT_DMA_UNRECOV\\)\\ \\{\\\n\\\t\\\tdev_info\\(dev,\\\n\\\t\\\t\\\t\\ "\\[%s\\]\\[unrecoverable\\ fault\\]\\ type:%d,\\ event\\{reason:0x%x,\\ flags:0x%x,\\ perm:0x%x,\\ addr:0x%llx,\\ pasid:0x%x\\}\\\\n",\\\n\\\t\\\t\\\t\\ __func__,\\ fault\\->type,\\ fault\\->event\\.reason,\\\n\\\t\\\t\\\t\\ fault\\->event\\.flags,\\ fault\\->event\\.perm,\\\n\\\t\\\t\\\t\\ fault\\->event\\.addr,\\ fault\\->event\\.pasid\\);\\\n\\\t\\}\\\n\\\n\\\tdev_info\\(dev,\\ "\\[%s\\]\\ dev:%s,\\ done\\\\n",\\ __func__,\\ dev_name\\(dev\\)\\);\\\n\\\n\\\treturn\\ ret;\\\n\\}',
+     'static int default_iommu_fault_handler(struct iommu_domain *domain,\n\t\t\t\t       struct device *dev, unsigned long iova,\n\t\t\t\t       int flags, void *token)\n{\n\tif (!dev) {\n\t\tpr_info("[%s] dev is NULL, iova:0x%lx, flags:0x%x\\\\n",\n\t\t\t__func__, iova, flags);\n\t\treturn -EINVAL;\n\t}\n\n\tdev_info(dev, "[%s] dev:%s, iova:0x%lx, flags:0x%x\\\\n",\n\t\t __func__, dev_name(dev), iova, flags);\n\n\treturn 0;\n}', "iommu_engine.c"),
+    ("7.3 engine 去掉旧 fault_handler 字段赋值", (".c",),
+     '\\\tdata\\->iommu_fault_handler\\ =\\ default_iommu_fault_handler;\\\n',
+     '', "iommu_engine.c"),
+    ("7.3 engine 改挂 domain 故障回调", (".c",),
+     '\\\t/\\*\\ Register\\ Translation\\ Fault\\ handler\\ \\*/\\\n\\\tiommu_register_device_fault_handler\\(\\&pdev\\->dev,\\\n\\\t\\\t\\(iommu_dev_fault_handler_t\\)data\\->iommu_fault_handler,\\ \\&pdev\\->dev\\);',
+     '\t/* 7.3：没有 iommu_register_device_fault_handler，故障回调挂在 domain 上 */\n\tiommu_set_fault_handler(iommu_get_domain_for_dev(&pdev->dev),\n\t\t\t\tdefault_iommu_fault_handler, &pdev->dev);', "iommu_engine.c"),
+]
 
 def main():
     total = {name: 0 for name, *_ in RULES}
