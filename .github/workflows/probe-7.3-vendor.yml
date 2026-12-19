@@ -552,6 +552,36 @@ jobs:
           wc -l "$T"
           cat "$T"
 
+      - name: 4l 采样：0 命中符号的真实写法（每符号 3 行原文）
+        continue-on-error: true
+        if: ${{ inputs.census_only == true || inputs.census_only == 'true' }}
+        run: |
+          set +e
+          KDM="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          T="$HOME/s4l.txt"
+          : > "$T"
+          while IFS= read -r pat; do
+            [ -z "$pat" ] && continue
+            echo "" >> "$T"
+            echo "########## $pat ##########" >> "$T"
+            grep -rnE -m3 -- "$pat" "$KDM" --include='*.c' 2>/dev/null | sed "s#$KDM/##" | cut -c1-220 >> "$T"
+          done <<'PATS'
+            domain_alloc
+            kstat_irqs
+            cpufreq_generic_attr
+            vb2_ops_wait_prepare
+            vb2_ops_wait_finish
+            nr_irqs
+            drm_panel_prepare
+            drm_panel_enable
+            snd_soc_register_component
+            mtk_mmsys_routes
+            init_layout
+            core_layout
+            PATS
+          wc -l "$T"
+          cat "$T"
+
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         continue-on-error: true
