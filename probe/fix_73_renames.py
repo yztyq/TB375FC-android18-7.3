@@ -667,6 +667,29 @@ RULES = [
     ("7.3 cqhci KEY_TYPE_STANDARD 改 RAW", (".c", ".h"),
      'BLK_CRYPTO_KEY_TYPE_STANDARD',
      'BLK_CRYPTO_KEY_TYPE_RAW', "cqhci-crypto.c"),
+
+    # ---- #76 of_property 3参 / nr_irqs / aw883xx / ffa 符号改名 ----
+    ("7.3 mmdvfs of_property_for_each_u32 改 3 参", (".c", ".h"),
+     'of_property_for_each_u32\\(dev->of_node, prop_name,\\s*\\n\\s*hopping_rate_prop, p, hopping_rate\\) \\{',
+     '\t\tof_property_for_each_u32(dev->of_node, prop_name, hopping_rate) {', "mtk-mmdvfs.c"),
+    ("7.3 mml-sys of_property_for_each_u32 改 3 参", (".c", ".h"),
+     'of_property_for_each_u32\\(node, "dbg-reg-offsets", prop, p, value\\) \\{',
+     '\tof_property_for_each_u32(node, "dbg-reg-offsets", value) {', "mtk-mml-sys.c"),
+    ("7.3 hangdet nr_irqs 改 irq_get_nr_irqs()", (".c", ".h"),
+     '\\bnr_irqs\\b',
+     'irq_get_nr_irqs()', "hangdet.c"),
+    ("7.3 aw883xx kcontrol_to_component", (".c", ".h"),
+     'snd_soc_kcontrol_component',
+     'snd_soc_dapm_kcontrol_to_component', "aw883xx.c"),
+    ("7.3 aw883xx GPIOF_DIR_IN 改 GPIOD_IN", (".c", ".h"),
+     'GPIOF_DIR_IN',
+     'GPIOD_IN', "aw883xx.c"),
+    ("7.3 ffa errmap 加 mtk_ 前缀", (".c", ".h"),
+     '\\bffa_linux_errmap\\b',
+     'mtk_ffa_linux_errmap', "ffa_driver.c"),
+    ("7.3 ffa to_linux_errno 加 mtk_ 前缀", (".c", ".h"),
+     '\\bffa_to_linux_errno\\b',
+     'mtk_ffa_to_linux_errno', "ffa_driver.c"),
 ]
 
 
