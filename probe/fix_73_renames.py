@@ -460,6 +460,8 @@ RULES = [
      '\\btzdev->type\\b',
      'thermal_zone_device_type(tzdev)', None),
 
+    
+
     # ---- #70 clk determine_rate + uart kfifo ----
     ("7.3 clk-pll round_rate 改 determine_rate", (".c", ".h"),
      'static long mtk_pll_round_rate(struct clk_hw *hw, unsigned long rate,\n\t\tunsigned long *prate)\n{\n\tstruct mtk_clk_pll *pll = to_mtk_clk_pll(hw);\n\tu32 pcw = 0;\n\tint postdiv;\n\n\tmtk_pll_calc_values(pll, &pcw, &postdiv, rate, *prate);\n\n\treturn __mtk_pll_recalc_rate(pll, *prate, pcw, postdiv);\n}',
@@ -500,6 +502,101 @@ RULES = [
     ("7.3 apdma 调试记录改用 kfifo 指针", (".c", ".h"),
      '\t\tstruct uart_state *u_state = p->port.state;\n\t\tstruct circ_buf *xmit = &u_state->xmit;\n\t\tconst char *ptr = xmit->buf + xmit->tail;\n\t\tint tx_size = CIRC_CNT_TO_END(xmit->head, xmit->tail, UART_XMIT_SIZE);\n\t\tint dump_len = min(tx_size, UART_RECORD_MAXLEN);',
      '\t\tstruct uart_state *u_state = p->port.state;\n\t\tstruct tty_port *tport = u_state ? &u_state->port : NULL;\n\t\tunsigned int xofs = 0;\n\t\tconst char *ptr;\n\t\tint tx_size, dump_len;\n\n\t\tif (tport) {\n\t\t\txofs = tport->xmit_fifo.kfifo.out & (UART_XMIT_SIZE - 1);\n\t\t\ttx_size = kfifo_len(&tport->xmit_fifo);\n\t\t\tif (tx_size > (int)(UART_XMIT_SIZE - xofs))\n\t\t\t\ttx_size = (int)(UART_XMIT_SIZE - xofs);\n\t\t} else {\n\t\t\ttx_size = 0;\n\t\t}\n\t\tptr = tport ? (const char *)tport->xmit_fifo.kfifo.data + xofs : NULL;\n\t\tdump_len = min(tx_size, UART_RECORD_MAXLEN);', "mtk-uart-apdma.c"),
+    # ---- #71 DEFINE_SEMAPHORE / jpeg vb2 / adsp enum / rps ----
+    ("7.3 DEFINE_SEMAPHORE 补计数 dal_sem", (".c", ".h"),
+     'static DEFINE_SEMAPHORE(dal_sem);',
+     'static DEFINE_SEMAPHORE(dal_sem, 1);', "mtk_drm_assert.c"),
+    ("7.3 DEFINE_SEMAPHORE 补计数 aed_dal_sem", (".c", ".h"),
+     'DEFINE_SEMAPHORE(aed_dal_sem);',
+     'DEFINE_SEMAPHORE(aed_dal_sem, 1);', "aed-main.c"),
+    ("7.3 DEFINE_SEMAPHORE 补计数 aed_rs_sem", (".c", ".h"),
+     'DEFINE_SEMAPHORE(aed_rs_sem);',
+     'DEFINE_SEMAPHORE(aed_rs_sem, 1);', "aee_rs.c"),
+    ("7.3 jpeg 补 wait_prepare/wait_finish 包装", (".c", ".h"),
+     'static const struct vb2_ops mtk_jpeg_dec_qops = {',
+     'static void mtk_jpeg_wait_prepare(struct vb2_buffer *vb)\n{\n\tstruct vb2_queue *q = vb->vb2_queue;\n\n\tmutex_unlock(q->lock);\n}\n\nstatic void mtk_jpeg_wait_finish(struct vb2_buffer *vb)\n{\n\tstruct vb2_queue *q = vb->vb2_queue;\n\n\tmutex_lock(q->lock);\n}\n\nstatic const struct vb2_ops mtk_jpeg_dec_qops = {', "mtk_jpeg_core.c"),
+    ("7.3 jpeg vb2 设计符换本地包装", (".c", ".h"),
+     '\t.wait_prepare       = vb2_ops_wait_prepare,\n\t.wait_finish        = vb2_ops_wait_finish,',
+     '\t.wait_prepare       = mtk_jpeg_wait_prepare,\n\t.wait_finish        = mtk_jpeg_wait_finish,', "mtk_jpeg_core.c"),
+    ("7.3 jpeg v4l2_fh_del 补 ctrl_handler 参数", (".c", ".h"),
+     '\tv4l2_fh_del(&ctx->fh);',
+     '\tv4l2_fh_del(&ctx->fh, &ctx->ctrl_hdl);', "mtk_jpeg_core.c"),
+    ("7.3 adsp/v1 CLK_ADSP_CK_CG 加 MTK_ 前缀", (".c", ".h"),
+     'CLK_ADSP_CK_CG',
+     'MTK_CLK_ADSP_CK_CG', "adsp_clk_tinysys.c"),
+    ("7.3 adsp/v1 CLK_TOP_ADSP_SEL 加 MTK_ 前缀", (".c", ".h"),
+     'CLK_TOP_ADSP_SEL',
+     'MTK_CLK_TOP_ADSP_SEL', "adsp_clk_tinysys.c"),
+    ("7.3 adsp/v1 CLK_TOP_CLK26M 加 MTK_ 前缀", (".c", ".h"),
+     'CLK_TOP_CLK26M',
+     'MTK_CLK_TOP_CLK26M', "adsp_clk_tinysys.c"),
+    ("7.3 adsp/v1 CLK_TOP_ADSPPLL 加 MTK_ 前缀", (".c", ".h"),
+     'CLK_TOP_ADSPPLL',
+     'MTK_CLK_TOP_ADSPPLL', "adsp_clk_tinysys.c"),
+    ("7.3 adsp/v1 CLK_TOP_SCP_SEL 加 MTK_ 前缀", (".c", ".h"),
+     'CLK_TOP_SCP_SEL',
+     'MTK_CLK_TOP_SCP_SEL', "adsp_clk_tinysys.c"),
+    ("7.3 rps_perf set_rps_map 改占位实现", (".c", ".h"),
+     'int set_rps_map(struct netdev_rx_queue *queue, unsigned long rps_value)\n{\n#if IS_ENABLED(CONFIG_RPS)\n\tstruct rps_map *old_map, *map;\n\tcpumask_var_t mask;\n\tint cpu, i, len = 3;\n\tstatic DEFINE_MUTEX(rps_map_mutex);\n\n\tif (!alloc_cpumask_var(&mask, GFP_KERNEL))\n\t\treturn -ENOMEM;\n\n\t*cpumask_bits(mask) = rps_value;\n\tmap = kzalloc(max_t(unsigned int,\n\t\t\tRPS_MAP_SIZE(cpumask_weight(mask)), L1_CACHE_BYTES),\n\t\t\tGFP_KERNEL);\n\tif (!map) {\n\t\tfree_cpumask_var(mask);\n\t\treturn -ENOMEM;\n\t}\n\n\ti = 0;\n\tfor_each_cpu_and(cpu, mask, cpu_online_mask)\n\t\tmap->cpus[i++] = cpu;\n\n\tif (i) {\n\t\tmap->len = i;\n\t} else {\n\t\tkfree(map);\n\t\tmap = NULL;\n\t}\n\n\tmutex_lock(&rps_map_mutex);\n\told_map = rcu_dereference_protected(queue->rps_map,\n\t\t\t\tmutex_is_locked(&rps_map_mutex));\n\trcu_assign_pointer(queue->rps_map, map);\n\tif (map)\n\t\tstatic_branch_inc(&rps_needed);\n\tif (old_map)\n\t\tstatic_branch_dec(&rps_needed);\n\n\tmutex_unlock(&rps_map_mutex);\n\n\tif (old_map)\n\t\tkfree_rcu(old_map, rcu);\n\tfree_cpumask_var(mask);\n\n\treturn map ? len : 0;\n#else\n\treturn 0;\n#endif\n}',
+     'int set_rps_map(struct netdev_rx_queue *queue, unsigned long rps_value)\n{\n\t/* 7.3: struct rps_map / rps_needed are private to net/core/dev.c and no\n\t * longer reachable from modules; keep the exported ABI and let the\n\t * default RPS map stay in effect.\n\t */\n\treturn 0;\n}', "rps_perf.c"),
+    # ---- #72 pwm chip rework / dma_heap ops / spi controller ----
+    ("7.3 pwm chip 改指针（pwmchip_alloc 模式）", (".c", ".h"),
+     '\tstruct pwm_chip chip;',
+     '\tstruct pwm_chip *chip;', "pwm-mtk-disp.c"),
+    ("7.3 pwm 私有数据改用 pwmchip_get_drvdata", (".c", ".h"),
+     '\treturn container_of(chip, struct mtk_disp_pwm, chip);',
+     '\treturn pwmchip_get_drvdata(chip);', "pwm-mtk-disp.c"),
+    ("7.3 pwm dev_err 取 chip->dev 地址", (".c", ".h"),
+     'dev_err(chip->dev,',
+     'dev_err(&chip->dev,', "pwm-mtk-disp.c"),
+    ("7.3 pwm probe 改用 devm_pwmchip_alloc", (".c", ".h"),
+     '\tstruct mtk_disp_pwm *mdp;\n\tint ret;\n\n\tmdp = devm_kzalloc(&pdev->dev, sizeof(*mdp), GFP_KERNEL);\n\tif (!mdp)\n\t\treturn -ENOMEM;\n',
+     '\tstruct pwm_chip *chip;\n\tstruct mtk_disp_pwm *mdp;\n\tint ret;\n\n\tchip = devm_pwmchip_alloc(&pdev->dev, 1, sizeof(*mdp));\n\tif (IS_ERR(chip))\n\t\treturn PTR_ERR(chip);\n\n\tmdp = pwmchip_get_drvdata(chip);\n\tmdp->chip = chip;\n', "pwm-mtk-disp.c"),
+    ("7.3 pwm chip 初始化改新接口", (".c", ".h"),
+     '\tmdp->chip.dev = &pdev->dev;\n\tmdp->chip.ops = &mtk_disp_pwm_ops;\n\tmdp->chip.npwm = 1;\n\n\tret = pwmchip_add(&mdp->chip);',
+     '\tchip->ops = &mtk_disp_pwm_ops;\n\n\tret = pwmchip_add(chip);', "pwm-mtk-disp.c"),
+    ("7.3 pwm remove 用 chip 指针", (".c", ".h"),
+     '\tpwmchip_remove(&mdp->chip);',
+     '\tpwmchip_remove(mdp->chip);', "pwm-mtk-disp.c"),
+    ("7.3 pwm_ops 去掉 owner", (".c", ".h"),
+     '\t.get_state = mtk_disp_pwm_get_state,\n\t.owner = THIS_MODULE,\n',
+     '\t.get_state = mtk_disp_pwm_get_state,\n', "pwm-mtk-disp.c"),
+    ("7.3 dma_buf_ops 删 cache_sgt_mapping", (".c", ".h"),
+     '\t/* 1 attachment can only map 1 iova */\n\t.cache_sgt_mapping = 1,\n',
+     '\t/* 1 attachment can only map 1 iova */\n', "mtk_system_heap.c"),
+    ("7.3 dma_heap_ops 删 get_pool_size", (".c", ".h"),
+     '\t.get_pool_size = mtk_get_pool_size,\n',
+     '', "mtk_system_heap.c"),
+    ("7.3 spi spi->master 改 controller", (".c", ".h"),
+     'spi->master',
+     'spi->controller', "spi-mt65xx.c"),
+    ("7.3 spi spidev->master 改 controller", (".c", ".h"),
+     'spidev->master',
+     'spidev->controller', "spi-mt65xx.c"),
+    ("7.3 spi spi_master_get_devdata 改名", (".c", ".h"),
+     'spi_master_get_devdata',
+     'spi_controller_get_devdata', "spi-mt65xx.c"),
+    ("7.3 spi spi_master_put 改名", (".c", ".h"),
+     'spi_master_put',
+     'spi_controller_put', "spi-mt65xx.c"),
+    ("7.3 spi spi_alloc_master 改 spi_alloc_host", (".c", ".h"),
+     'spi_alloc_master',
+     'spi_alloc_host', "spi-mt65xx.c"),
+    ("7.3 spi devm_spi_register_master 改名", (".c", ".h"),
+     'devm_spi_register_master',
+     'devm_spi_register_controller', "spi-mt65xx.c"),
+    ("7.3 spi struct spi_master 改 spi_controller", (".c", ".h"),
+     'struct spi_master',
+     'struct spi_controller', "spi-mt65xx.c"),
+    ("7.3 spi SPI_MASTER_MUST_RX 改名", (".c", ".h"),
+     'SPI_MASTER_MUST_RX',
+     'SPI_CONTROLLER_MUST_RX', "spi-mt65xx.c"),
+    ("7.3 spi SPI_MASTER_MUST_TX 改名", (".c", ".h"),
+     'SPI_MASTER_MUST_TX',
+     'SPI_CONTROLLER_MUST_TX', "spi-mt65xx.c"),
+    ("7.3 spi chip_select 变数组取 CS0", (".c", ".h"),
+     'spi->chip_select',
+     'spi_get_chipselect(spi, 0)', "spi-mt65xx.c"),
 ]
 
 
@@ -524,7 +621,11 @@ def main():
                     continue
                 if need and need not in path.replace("\\", "/"):
                     continue
-                out, n = re.subn(pat, rep, out)
+                out2, n = re.subn(re.escape(pat), rep, out)
+                if n:
+                    out = out2
+                else:
+                    out, n = re.subn(pat, rep, out)
                 if n:
                     total[name] += n
                     touched.add(path)
