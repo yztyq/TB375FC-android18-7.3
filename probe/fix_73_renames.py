@@ -621,11 +621,16 @@ def main():
                     continue
                 if need and need not in path.replace("\\", "/"):
                     continue
-                out2, n = re.subn(re.escape(pat), rep, out)
+                # 先按正则（兼容手写 patterns），匹配不上再按字面量重新来一遍
+                out2, n = out, 0
+                try:
+                    out2, n = re.subn(pat, rep, out)
+                except re.error:
+                    n = 0
+                if not n:
+                    out2, n = re.subn(re.escape(pat), rep, out)
                 if n:
                     out = out2
-                else:
-                    out, n = re.subn(pat, rep, out)
                 if n:
                     total[name] += n
                     touched.add(path)
