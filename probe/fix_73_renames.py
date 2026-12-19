@@ -405,7 +405,29 @@ RULES = [
     ("7.3 heap_debug 去掉 dma_buf_ops->cache_sgt_mapping", (".c",),
      '\\\tdmabuf_dump\\(s,\\ "inode:%\\-8lu\\ size\\(Byte\\):%\\-10zu\\ count:%\\-2ld\\ cache_sg:%d\\ \\ exp:%s\\\\tname:%s\\\\n",\\\n\\\t\\\t\\ \\ \\ \\ file_inode\\(dmabuf\\->file\\)\\->i_ino,\\\n\\\t\\\t\\ \\ \\ \\ dmabuf\\->size,\\\n\\\t\\\t\\ \\ \\ \\ file_count\\(dmabuf\\->file\\)\\ \\-\\ delta,\\\n\\\t\\\t\\ \\ \\ \\ dmabuf\\->ops\\->cache_sgt_mapping,\\\n\\\t\\\t\\ \\ \\ \\ dmabuf\\->exp_name\\?:"NULL",\\\n\\\t\\\t\\ \\ \\ \\ dmabuf\\->name\\?:"NULL"\\);',
      '\tdmabuf_dump(s, "inode:%-8lu size(Byte):%-10zu count:%-2ld exp:%s\\\\tname:%s\\\\n",\n\t\t    file_inode(dmabuf->file)->i_ino,\n\t\t    dmabuf->size,\n\t\t    file_count(dmabuf->file) - delta,\n\t\t    dmabuf->exp_name?:"NULL",\n\t\t    dmabuf->name?:"NULL");', "mtk_heap_debug.c"),
+
+    # ---- #67 dummy_drm panel_ext / adsp_clk_audio ----
+    ("7.3 adsp 枚举改名 CLK_TOP_ADSP_SEL", (".c", ".h"),
+     '\\bCLK_TOP_ADSP_SEL\\b',
+     'MTK_CLK_TOP_ADSP_SEL', "adsp_clk_audio.c"),
+    ("7.3 adsp 枚举改名 CLK_TOP_ADSPPLL", (".c", ".h"),
+     '\\bCLK_TOP_ADSPPLL\\b',
+     'MTK_CLK_TOP_ADSPPLL', "adsp_clk_audio.c"),
+    ("7.3 adsp 枚举改名 CLK_TOP_MAINPLL_D5_D2", (".c", ".h"),
+     '\\bCLK_TOP_MAINPLL_D5_D2\\b',
+     'MTK_CLK_TOP_MAINPLL_D5_D2', "adsp_clk_audio.c"),
+    ("7.3 adsp 枚举改名 CLK_TOP_UART_CLK26M", (".c", ".h"),
+     '\\bCLK_TOP_UART_CLK26M\\b',
+     'MTK_CLK_TOP_UART_CLK26M', "adsp_clk_audio.c"),
+    ("7.3 adsp 枚举改名 CLK_TOP_UNIVPLL_D6_D2", (".c", ".h"),
+     '\\bCLK_TOP_UNIVPLL_D6_D2\\b',
+     'MTK_CLK_TOP_UNIVPLL_D6_D2', "adsp_clk_audio.c"),
+    ("7.3 dummy_drm 去掉重复的 MTK_PANEL_SPR_MODE", (".c", ".h"),
+     'enum\\ MTK_PANEL_SPR_MODE\\ \\{\\\n\\\tMTK_PANEL_RGBG_BGRG_TYPE\\ =\\ 0,\\\n\\\tMTK_PANEL_BGRG_RGBG_TYPE,\\\n\\\tMTK_PANEL_RGBRGB_BGRBGR_TYPE,\\\n\\\tMTK_PANEL_BGRBGR_RGBRGB_TYPE,\\\n\\\tMTK_PANEL_RGBRGB_BRGBRG_TYPE,\\\n\\\tMTK_PANEL_BRGBRG_RGBRGB_TYPE,\\\n\\\tMTK_PANEL_EXT_TYPE,\\\n\\};',
+     '/* 7.3：MTK_PANEL_SPR_MODE 由 mediatek_v2 同名头提供，这里不重复定义 */', "mtk_panel_ext.h"),
 ]
+
+
 def main():
     total = {name: 0 for name, *_ in RULES}
     touched = set()
