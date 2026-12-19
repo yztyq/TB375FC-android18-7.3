@@ -722,6 +722,17 @@ RULES = [
     ("7.3 iommu domain_alloc 改 domain_alloc_paging", (".c", ".h"),
      '\\n(\\s*)\\.domain_alloc(\\s*)=',
      '\\n\\1.domain_alloc_paging\\2=', "mtk_iommu.c"),
+
+    # ---- #78 ffa_v10 mem_region 新布局 / uuid 取址 ----
+    ("7.3 ffa ep_mem_access 改外挂端点数组", (".c", ".h"),
+     '\\tep_mem_access = &mem_region->ep_mem_access\\[0\\];',
+     '\tmem_region->ep_mem_size = sizeof(*ep_mem_access);\n\tmem_region->ep_mem_offset = sizeof(*mem_region);\n\tep_mem_access = (void *)(mem_region + 1);', "ffa_driver.c"),
+    ("7.3 ffa 删 reserved_0/reserved_1", (".c", ".h"),
+     '\\n\\tmem_region->reserved_0 = 0;\\n\\tmem_region->reserved_1 = 0;',
+     '', "ffa_driver.c"),
+    ("7.3 ffa uuid_t 取地址", (".c", ".h"),
+     'import_uuid\\(&uuid, \\(u8 \\*\\)tpbuf->uuid\\)',
+     'import_uuid(&uuid, (u8 *)&tpbuf->uuid)', "ffa_driver.c"),
 ]
 
 
