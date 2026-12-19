@@ -477,6 +477,16 @@ jobs:
           grep -rnE 'nr_irqs|irq_get_nr_irqs|for_each_irq_desc' "$C/include/linux/irq.h" "$C/include/linux/irqnr.h" >> "$T" 2>/dev/null
           sec "remoteproc rproc_mem_entry"
           awk '/^struct rproc_mem_entry \{/,/^};/' "$C/include/linux/remoteproc.h" >> "$T"
+          sec "of_property_for_each_u32 族"
+          grep -nE 'of_property_for_each_u32|of_prop_next_u32|of_find_property|of_property_count_u32_elems' "$C/include/linux/of.h" >> "$T" 2>/dev/null
+          sec "nr_irqs 接口"
+          grep -rnE 'nr_irqs|irq_get_nr_irqs' "$C/include/linux/irqnr.h" "$C/include/linux/irq.h" >> "$T" 2>/dev/null
+          sec "struct module 内存布局"
+          grep -nE 'core_layout|init_layout|struct module_memory|mem\[MOD_MEM' "$C/include/linux/module.h" >> "$T" 2>/dev/null
+          sec "arm64 ttbr/tcr 宏"
+          grep -rnE 'define TTBR_ASID_MASK|define TTBR_CNP_BIT|define TCR_T1SZ_OFFSET|define TCR_T0SZ_OFFSET' "$C/arch/arm64/include/asm/" >> "$T" 2>/dev/null
+          sec "pt_regs pmr_save"
+          grep -nE 'pmr_save|struct pt_regs' "$C/arch/arm64/include/asm/ptrace.h" >> "$T" 2>/dev/null
           wc -l "$T"
           cat "$T"
 
