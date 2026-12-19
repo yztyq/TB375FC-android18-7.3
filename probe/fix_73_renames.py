@@ -425,6 +425,23 @@ RULES = [
     ("7.3 dummy_drm 去掉重复的 MTK_PANEL_SPR_MODE", (".c", ".h"),
      'enum\\ MTK_PANEL_SPR_MODE\\ \\{\\\n\\\tMTK_PANEL_RGBG_BGRG_TYPE\\ =\\ 0,\\\n\\\tMTK_PANEL_BGRG_RGBG_TYPE,\\\n\\\tMTK_PANEL_RGBRGB_BGRBGR_TYPE,\\\n\\\tMTK_PANEL_BGRBGR_RGBRGB_TYPE,\\\n\\\tMTK_PANEL_RGBRGB_BRGBRG_TYPE,\\\n\\\tMTK_PANEL_BRGBRG_RGBRGB_TYPE,\\\n\\\tMTK_PANEL_EXT_TYPE,\\\n\\};',
      '/* 7.3：MTK_PANEL_SPR_MODE 由 mediatek_v2 同名头提供，这里不重复定义 */', "mtk_panel_ext.h"),
+
+    # ---- #68 bus_type.dev_root 迁移 ----
+    ("7.3 mmqos 用 bus_get_dev_root 取平台总线根", (".c",),
+     '\\\t\\\t\\\tlarb_pdev\\ =\\ of_platform_device_create\\(\\\n\\\t\\\t\\\t\\\tnp,\\ NULL,\\ platform_bus_type\\.dev_root\\);',
+     '\t\t\t{\n\t\t\t\tstruct device *pbus = bus_get_dev_root(&platform_bus_type);\n\n\t\t\t\tlarb_pdev = of_platform_device_create(np, NULL, pbus);\n\t\t\t\tif (pbus)\n\t\t\t\t\tput_device(pbus);\n\t\t\t}', "mmqos-mtk.c"),
+    ("7.3 perf_common 用 bus_get_dev_root 建 sysfs 目录", (".c",),
+     '\\\tkobj\\ =\\ kobject_create_and_add\\("perf",\\ \\&cpu_subsys\\.dev_root\\->kobj\\);',
+     '\t{\n\t\tstruct device *root = bus_get_dev_root(&cpu_subsys);\n\n\t\tif (!root)\n\t\t\treturn -ENODEV;\n\t\tkobj = kobject_create_and_add("perf", &root->kobj);\n\t\tput_device(root);\n\t}', "perf_common.c"),
+    ("7.3 cpuqos 用 bus_get_dev_root 建 sysfs 目录", (".c",),
+     '\\\tkobj\\ =\\ kobject_create_and_add\\("cpuqos",\\\n\\\t\\\t\\\t\\\t\\&cpu_subsys\\.dev_root\\->kobj\\);',
+     '\t{\n\t\tstruct device *root = bus_get_dev_root(&cpu_subsys);\n\n\t\tif (!root)\n\t\t\treturn -ENODEV;\n\t\tkobj = kobject_create_and_add("cpuqos", &root->kobj);\n\t\tput_device(root);\n\t}', "cpuqos_sys_common.c"),
+    ("7.3 sched_ctl 用 bus_get_dev_root 建 sysfs 目录", (".c",),
+     '\\\tkobj\\ =\\ kobject_create_and_add\\("sched_ctl",\\\n\\\t\\\t\\\t\\\t\\&cpu_subsys\\.dev_root\\->kobj\\);',
+     '\t{\n\t\tstruct device *root = bus_get_dev_root(&cpu_subsys);\n\n\t\tif (!root)\n\t\t\treturn -ENODEV;\n\t\tkobj = kobject_create_and_add("sched_ctl", &root->kobj);\n\t\tput_device(root);\n\t}', "sched_sys_common.c"),
+    ("7.3 sched_avg 用 bus_get_dev_root 建 sysfs 目录", (".c",),
+     '\\\tkobj\\ =\\ kobject_create_and_add\\("sched\\-avg",\\ \\&cpu_subsys\\.dev_root\\->kobj\\);',
+     '\t{\n\t\tstruct device *root = bus_get_dev_root(&cpu_subsys);\n\n\t\tif (!root)\n\t\t\treturn -ENODEV;\n\t\tkobj = kobject_create_and_add("sched-avg", &root->kobj);\n\t\tput_device(root);\n\t}', "sched_avg.c"),
 ]
 
 
