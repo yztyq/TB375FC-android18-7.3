@@ -641,6 +641,32 @@ RULES = [
     ("7.3 paris gpio_chip.of_node 改 fwnode(空格)", (".c", ".h"),
      '\tchip->of_node           = np;',
      '\tchip->fwnode           = of_fwnode_handle(np);', "pinctrl-paris.c"),
+
+    # ---- #75 jpeg wait 删(改名后) / ccmni ctl_table+napi / cpufreq / cqhci ----
+    ("7.3 jpeg 删 wait_prepare/finish 设计符(改名后)", (".c", ".h"),
+     '\t.wait_prepare       = mtk_jpeg_wait_prepare,\n\t.wait_finish        = mtk_jpeg_wait_finish,\n',
+     '', "mtk_jpeg_core.c"),
+    ("7.3 ccmni 删 ctl_table.child 根表", (".c", ".h"),
+     'static struct ctl_table tcp_pacing_sysctl_root[] = {\n\t{\n\t\t.procname\t= "net",\n\t\t.mode\t\t= 0555,\n\t\t.child\t\t= tcp_pacing_table,\n\t},\n\t{}\n};\n',
+     '', "ccmni.c"),
+    ("7.3 ccmni 改用 register_sysctl(net)", (".c", ".h"),
+     'register_sysctl_table(tcp_pacing_sysctl_root)',
+     'register_sysctl("net", tcp_pacing_table)', "ccmni.c"),
+    ("7.3 ccmni 删 napi rx_list 批处理", (".c", ".h"),
+     '\tif (napi->rx_count) {\n\t\tnetif_receive_skb_list(&napi->rx_list);\n\t\tINIT_LIST_HEAD(&napi->rx_list);\n\t\tnapi->rx_count = 0;\n\t}\n',
+     '', "ccmni.c"),
+    ("7.3 cpufreq CPUFREQ_ETERNAL 改 -1", (".c", ".h"),
+     'latency = CPUFREQ_ETERNAL;',
+     'latency = (unsigned int)-1;', "mediatek-cpufreq-hw_main.c"),
+    ("7.3 cpufreq 删 cpufreq_generic_attr", (".c", ".h"),
+     '\t.attr\t\t= cpufreq_generic_attr,\n',
+     '', "mediatek-cpufreq-hw_main.c"),
+    ("7.3 cqhci 删 program_key 厂商钩子", (".c", ".h"),
+     '\tif (cq_host->ops->program_key)\n\t\treturn cq_host->ops->program_key(cq_host, cfg, slot);\n\n',
+     '', "cqhci-crypto.c"),
+    ("7.3 cqhci KEY_TYPE_STANDARD 改 RAW", (".c", ".h"),
+     'BLK_CRYPTO_KEY_TYPE_STANDARD',
+     'BLK_CRYPTO_KEY_TYPE_RAW', "cqhci-crypto.c"),
 ]
 
 
