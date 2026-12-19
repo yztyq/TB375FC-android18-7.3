@@ -349,6 +349,41 @@ jobs:
           grep -nE 'pgsize_bitmap|io_pgtable_ops|fwspec->ops|iommu_fault' "$V/drivers/iommu/mtk_iommu.c" 2>/dev/null | head -25 >> "$O"
           wc -l "$O"
 
+      - name: 4g 采样 7.3 关键头（uart/thermal/clk/bus/dma-buf）
+        continue-on-error: true
+        run: |
+          set +e
+          C="$HOME/k73/common"
+          O="$HOME/structs73.txt"
+          D() {  # D <头文件> <起始行前缀>
+            echo "=== $2 @ $1 ===" >> "$O"
+            awk -v p="$2" 'index($0,p)==1{f=1} f{print} f&&/^};/{f=0}' "$1" 2>/dev/null | head -100 >> "$O"
+          }
+          echo "" >> "$O"
+          echo "########## 4g 采样 ##########" >> "$O"
+          D "$C/include/linux/serial_core.h" "struct uart_state {"
+          echo "--- serial_core: xmit 相关 ---" >> "$O"
+          grep -n 'xmit' "$C/include/linux/serial_core.h" | head -25 >> "$O"
+          D "$C/include/linux/thermal.h" "struct thermal_zone_device {"
+          echo "--- thermal_zone_device_* 访问器 ---" >> "$O"
+          grep -nE 'thermal_zone_device_(get|set|is)[a-z_]*\(' "$C/include/linux/thermal.h" | head -50 >> "$O"
+          D "$C/include/linux/clk-provider.h" "struct clk_ops {"
+          D "$C/include/linux/clk-provider.h" "struct clk_rate_request {"
+          echo "--- clk: round_rate / determine_rate ---" >> "$O"
+          grep -n 'round_rate\|determine_rate' "$C/include/linux/clk-provider.h" "$C/include/linux/clk.h" | head -25 >> "$O"
+          D "$C/include/linux/device.h" "struct bus_type {"
+          echo "--- bus_get_dev_root ---" >> "$O"
+          grep -n -A4 'bus_get_dev_root' "$C/include/linux/device.h" | head -20 >> "$O"
+          D "$C/include/linux/dma-buf.h" "struct dma_buf_attachment {"
+          D "$C/include/linux/dma-buf.h" "struct dma_buf_ops {"
+          echo "--- hmac_sha256 原型 ---" >> "$O"
+          grep -rn -B2 -A6 'hmac_sha256' "$C/include/crypto/sha256.h" 2>/dev/null | head -30 >> "$O"
+          echo "--- dma_alloc_attrs / dma_map_sgtable 原型 ---" >> "$O"
+          grep -rn -A6 'static inline void \*dma_alloc_attrs' "$C/include/linux/dma-map-ops.h" | head -20 >> "$O"
+          echo "--- thermal_cooling_device_register ---" >> "$O"
+          grep -rn -A4 'thermal_cooling_device_register(' "$C/include/linux/thermal.h" | head -12 >> "$O"
+          wc -l "$O"
+
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         continue-on-error: true
         run: |
