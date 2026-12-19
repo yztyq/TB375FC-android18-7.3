@@ -791,6 +791,20 @@ RULES = [
     ("7.3 全局 删 ctl_table.child", (".c", ".h"),
      '\\n[ \\t]*\\.child[ \\t]*=[ \\t]*[^,\\n]*,',
      '', ""),
+
+    # ---- #87 drm_panel void 化（全局） ----
+    ("7.3 全局 drm_panel_prepare void 化", (".c", ".h"),
+     'if[ \\t]*\\([ \\t]*drm_panel_prepare\\(([^;()]*)\\)[ \\t]*\\)',
+     'if (({ drm_panel_prepare(\\1); 0; }))', ""),
+    ("7.3 全局 drm_panel_enable void 化", (".c", ".h"),
+     'if[ \\t]*\\([ \\t]*drm_panel_enable\\(([^;()]*)\\)[ \\t]*\\)',
+     'if (({ drm_panel_enable(\\1); 0; }))', ""),
+    ("7.3 全局 drm_panel_disable void 化", (".c", ".h"),
+     'if[ \\t]*\\([ \\t]*drm_panel_disable\\(([^;()]*)\\)[ \\t]*\\)',
+     'if (({ drm_panel_disable(\\1); 0; }))', ""),
+    ("7.3 全局 drm_panel_unprepare void 化", (".c", ".h"),
+     'if[ \\t]*\\([ \\t]*drm_panel_unprepare\\(([^;()]*)\\)[ \\t]*\\)',
+     'if (({ drm_panel_unprepare(\\1); 0; }))', ""),
 ]
 
 
