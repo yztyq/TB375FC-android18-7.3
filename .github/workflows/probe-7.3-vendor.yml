@@ -386,6 +386,29 @@ jobs:
           grep -rn -A4 'thermal_cooling_device_register(' "$C/include/linux/thermal.h" | head -12 >> "$O"
           wc -l "$O"
 
+      - name: 4h 采样 serial_core 发送缓冲 / clk determine_rate
+        continue-on-error: true
+        run: |
+          set +e
+          C="$HOME/k73/common"
+          O="$HOME/structs73.txt"
+          echo "" >> "$O"
+          echo "########## 4h 采样 ##########" >> "$O"
+          echo "=== serial_core.h 780-1010 行（xmit / fifo 助手） ===" >> "$O"
+          sed -n '780,1010p' "$C/include/linux/serial_core.h" >> "$O"
+          echo "=== struct uart_port ===" >> "$O"
+          awk '/^struct uart_port \{/,/^};/' "$C/include/linux/serial_core.h" >> "$O"
+          echo "=== tty_port xmit 相关 ===" >> "$O"
+          awk '/^struct tty_port \{/,/^};/' "$C/include/linux/tty.h" >> "$O"
+          echo "=== uart_circ_* / uart_fifo_* / uart_xmit_* 符号 ===" >> "$O"
+          grep -rnE 'uart_circ_|uart_fifo_|uart_xmit_|xmit_fifo' "$C/include/linux/serial_core.h" | head -40 >> "$O"
+          echo "=== clk: determine_rate 文档 + 助手 ===" >> "$O"
+          sed -n '165,215p' "$C/include/linux/clk-provider.h" >> "$O"
+          grep -nE 'clk_hw_round_rate|clk_hw_determine_rate|determine_rate' "$C/include/linux/clk-provider.h" | head -20 >> "$O"
+          echo "=== clk_rate_request 相关 setter ===" >> "$O"
+          grep -rn 'clk_rate_request' "$C/include/linux/clk-provider.h" | head -20 >> "$O"
+          wc -l "$O"
+
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         continue-on-error: true
         run: |
