@@ -628,7 +628,10 @@ def main():
                 except re.error:
                     n = 0
                 if not n:
-                    out2, n = re.subn(re.escape(pat), rep, out)
+                    try:
+                        out2, n = re.subn(re.escape(pat), rep, out)
+                    except re.error:
+                        n = 0
                 if n:
                     out = out2
                 if n:
