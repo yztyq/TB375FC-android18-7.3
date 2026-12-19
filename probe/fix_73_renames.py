@@ -733,6 +733,29 @@ RULES = [
     ("7.3 ffa uuid_t 取地址", (".c", ".h"),
      'import_uuid\\(&uuid, \\(u8 \\*\\)tpbuf->uuid\\)',
      'import_uuid(&uuid, (u8 *)&tpbuf->uuid)', "ffa_driver.c"),
+
+    # ---- #79 ffa 规则重发（文件名改成真实 basename） ----
+    ("7.3 ffa errmap 加 mtk_ 前缀", (".c", ".h"),
+     '\\bffa_linux_errmap\\b',
+     'mtk_ffa_linux_errmap', "driver.c"),
+    ("7.3 ffa to_linux_errno 加 mtk_ 前缀", (".c", ".h"),
+     '\\bffa_to_linux_errno\\b',
+     'mtk_ffa_to_linux_errno', "driver.c"),
+    ("7.3 ffa ep_mem_access 改外挂端点数组", (".c", ".h"),
+     '\\tep_mem_access = &mem_region->ep_mem_access\\[0\\];',
+     '\tmem_region->ep_mem_size = sizeof(*ep_mem_access);\n\tmem_region->ep_mem_offset = sizeof(*mem_region);\n\tep_mem_access = (void *)(mem_region + 1);', "driver.c"),
+    ("7.3 ffa 删 reserved_0/reserved_1", (".c", ".h"),
+     '\\n\\tmem_region->reserved_0 = 0;\\n\\tmem_region->reserved_1 = 0;',
+     '', "driver.c"),
+    ("7.3 ffa uuid_t 取地址", (".c", ".h"),
+     'import_uuid\\(&uuid, \\(u8 \\*\\)tpbuf->uuid\\)',
+     'import_uuid(&uuid, (u8 *)&tpbuf->uuid)', "driver.c"),
+    ("7.3 ffa bus_type 加 mtk_ 前缀", (".c", ".h"),
+     '\\bffa_bus_type\\b',
+     'mtk_ffa_bus_type', "bus.c"),
+    ("7.3 ffa device_register 加 mtk_ 前缀", (".c", ".h"),
+     '\\bffa_device_register\\b',
+     'mtk_ffa_device_register', "bus.c"),
 ]
 
 
