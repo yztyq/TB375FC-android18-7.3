@@ -2,6 +2,10 @@ name: probe-7.3-vendor
 on:
   workflow_dispatch:
     inputs:
+      census_only:
+        description: "只跑静态普查，不做编译"
+        type: boolean
+        default: false
       manifest_branch:
         description: 7.3 manifest 分支
         type: string
@@ -491,7 +495,65 @@ jobs:
           cat "$T"
 
 
+      - name: 4k 静态普查（不编译，扫全树已知坏符号，2 分钟出结果）
+        continue-on-error: true
+        if: ${{ inputs.census_only == true || inputs.census_only == 'true' }}
+        run: |
+          set +e
+          KDM="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          T="$HOME/s4k.txt"
+          : > "$T"
+          echo "vendor=$KDM" >> "$T"
+          echo "c_files=$(find "$KDM" -name '*.c' 2>/dev/null | wc -l) h_files=$(find "$KDM" -name '*.h' 2>/dev/null | wc -l)" >> "$T"
+          while IFS= read -r pat; do
+            [ -z "$pat" ] && continue
+            n=$(grep -rEl -- "$pat" "$KDM" --include='*.c' --include='*.h' 2>/dev/null | wc -l)
+            m=$(grep -rE -- "$pat" "$KDM" --include='*.c' --include='*.h' 2>/dev/null | wc -l)
+            echo "=== $pat files=$n hits=$m" >> "$T"
+            grep -rEc -- "$pat" "$KDM" --include='*.c' --include='*.h' 2>/dev/null | grep -v ':0$' | sort -t: -k2 -rn | head -8 | sed "s#$KDM/##" >> "$T"
+          done <<'PATS'
+          of_property_for_each_u32
+          snd_soc_kcontrol_component
+          uart_circ_
+          \bnr_irqs\b
+          CPUFREQ_ETERNAL
+          cpufreq_generic_attr
+          GPIOF_DIR_IN
+          PIN_CONFIG_OUTPUT\b
+          vb2_ops_wait_prepare
+          SPI_MASTER_
+          TTBR_ASID_MASK
+          TTBR_CNP_BIT
+          TCR_T1SZ_OFFSET
+          pmr_save
+          core_layout
+          init_layout
+          exec_clock\.
+          rt_nr_migratory
+          dl_nr_migratory
+          ffa_bus_type
+          ep_mem_access
+          domain_alloc\b
+          copy_user
+          compress_new
+          gem_prime_mmap
+          drm_panel_prepare
+          snd_soc_register_component
+          snd_soc_unregister_component
+          mtk_mmsys_routes
+          kstat_irqs
+          pcm_construct
+          pcm_destruct
+          ->se\b
+          napi_gro_flush
+          \.child\s*=
+          regmap_fields_force_write
+          PATS
+          wc -l "$T"
+          cat "$T"
+
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
+        if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         continue-on-error: true
         run: |
           set -o pipefail
@@ -887,6 +949,7 @@ jobs:
           make -C common O="$HOME/out_k" ARCH=arm64 --eval='__p: ; @echo "DMP=[$(DEVICE_MODULES_PATH)]"' __p 2>&1 | tail -3 || true
 
       - name: 6 错误普查
+        if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         if: always()
         continue-on-error: true
         run: |
@@ -894,6 +957,7 @@ jobs:
           head -80 "$GITHUB_WORKSPACE/probe-census.txt" || true
 
       - name: 7 收集
+        if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         if: always()
         continue-on-error: true
         run: |
@@ -917,6 +981,7 @@ jobs:
           du -sh "$OUT"/* || true
 
       - name: 8 上传
+        if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         if: always()
         uses: actions/upload-artifact@v4
         with:
