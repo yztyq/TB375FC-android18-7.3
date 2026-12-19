@@ -442,6 +442,23 @@ RULES = [
     ("7.3 sched_avg 用 bus_get_dev_root 建 sysfs 目录", (".c",),
      '\\\tkobj\\ =\\ kobject_create_and_add\\("sched\\-avg",\\ \\&cpu_subsys\\.dev_root\\->kobj\\);',
      '\t{\n\t\tstruct device *root = bus_get_dev_root(&cpu_subsys);\n\n\t\tif (!root)\n\t\t\treturn -ENODEV;\n\t\tkobj = kobject_create_and_add("sched-avg", &root->kobj);\n\t\tput_device(root);\n\t}', "sched_avg.c"),
+
+    # ---- #69 thermal_zone_device 不透明化 ----
+    ("7.3 thermal tz->devdata 换 thermal_zone_device_priv", (".c", ".h"),
+     '\\btz->devdata\\b',
+     'thermal_zone_device_priv(tz)', None),
+    ("7.3 thermal tzd->devdata 换 thermal_zone_device_priv", (".c", ".h"),
+     '\\btzd->devdata\\b',
+     'thermal_zone_device_priv(tzd)', None),
+    ("7.3 vtskin 去掉 tz->ops 探测", (".c", ".h"),
+     '\\\t\\\tif\\ \\(IS_ERR_OR_NULL\\(tzd\\)\\ \\|\\|\\ !tzd\\->ops\\->get_temp\\)\\ \\{',
+     '\t\tif (IS_ERR_OR_NULL(tzd)) {', 'vtskin_temp.c'),
+    ("7.3 vtskin 用 thermal_zone_get_temp 取温度", (".c", ".h"),
+     '\\\t\\\tret\\ =\\ tzd\\->ops\\->get_temp\\(tzd,\\ \\&tz_temp\\);',
+     '\t\tret = thermal_zone_get_temp(tzd, &tz_temp);', 'vtskin_temp.c'),
+    ("7.3 thermal tzdev->type 换 thermal_zone_device_type", (".c", ".h"),
+     '\\btzdev->type\\b',
+     'thermal_zone_device_type(tzdev)', None),
 ]
 
 
