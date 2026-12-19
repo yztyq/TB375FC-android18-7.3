@@ -391,8 +391,21 @@ RULES = [
     ("7.3 engine 改挂 domain 故障回调", (".c",),
      '\\\t/\\*\\ Register\\ Translation\\ Fault\\ handler\\ \\*/\\\n\\\tiommu_register_device_fault_handler\\(\\&pdev\\->dev,\\\n\\\t\\\t\\(iommu_dev_fault_handler_t\\)data\\->iommu_fault_handler,\\ \\&pdev\\->dev\\);',
      '\t/* 7.3：没有 iommu_register_device_fault_handler，故障回调挂在 domain 上 */\n\tiommu_set_fault_handler(iommu_get_domain_for_dev(&pdev->dev),\n\t\t\t\tdefault_iommu_fault_handler, &pdev->dev);', "iommu_engine.c"),
-]
 
+    # ---- #66 rpmb / heap_debug 7.3 适配 ----
+    ("7.3 rpmb 本地 hmac_sha256 改名避撞", (".c",),
+     '\\bhmac_sha256\\b',
+     'mtk_hmac_sha256', "rpmb-mtk.c"),
+    ("7.3 heap_debug 去掉 attachment->sgt", (".c",),
+     '\\\t\\\tattach_cnt\\+\\+;\\\n\\\t\\\tif\\ \\(!attach_obj\\->sgt\\)\\\n\\\t\\\t\\\tif\\ \\(!dump_all_attach\\)\\\n\\\t\\\t\\\t\\\tcontinue;\\\n\\\t\\\tif\\ \\(!dev_iommu_fwspec_get\\(attach_obj\\->dev\\)\\)\\ \\{\\\n\\\t\\\t\\\tif\\ \\(!dump_all_attach\\)\\\n\\\t\\\t\\\t\\\tcontinue;\\\n\\\t\\\t\\}\\ else\\ if\\ \\(attach_obj\\->sgt\\)\\ \\{\\\n\\\t\\\t\\\tiova\\ =\\ sg_dma_address\\(attach_obj\\->sgt\\->sgl\\);\\\n\\\t\\\t\\}',
+     '\t\tattach_cnt++;\n\t\tif (!dump_all_attach && !dev_iommu_fwspec_get(attach_obj->dev))\n\t\t\tcontinue;\n\n\t\tdevice_name = dev_name(attach_obj->dev);', "mtk_heap_debug.c"),
+    ("7.3 heap_debug 去掉 attachment->dir", (".c",),
+     '\\\t\\\tdmabuf_dump\\(s,\\\n\\\t\\\t\\\t\\ \\ \\ \\ "\\\\tattach\\[%d\\]:\\ iova:0x%\\-14lx\\ attr:%\\-4lx\\ dir:%\\-2d\\ dev:%s\\\\n",\\\n\\\t\\\t\\\t\\ \\ \\ \\ attach_cnt,\\ \\(unsigned\\ long\\)iova,\\\n\\\t\\\t\\\t\\ \\ \\ \\ attach_obj\\->dma_map_attrs,\\\n\\\t\\\t\\\t\\ \\ \\ \\ attach_obj\\->dir,\\\n\\\t\\\t\\\t\\ \\ \\ \\ device_name\\);',
+     '\t\tdmabuf_dump(s,\n\t\t\t    "\\\\tattach[%d]: attr:%-4lx dev:%s\\\\n",\n\t\t\t    attach_cnt, attach_obj->dma_map_attrs,\n\t\t\t    device_name);', "mtk_heap_debug.c"),
+    ("7.3 heap_debug 去掉 dma_buf_ops->cache_sgt_mapping", (".c",),
+     '\\\tdmabuf_dump\\(s,\\ "inode:%\\-8lu\\ size\\(Byte\\):%\\-10zu\\ count:%\\-2ld\\ cache_sg:%d\\ \\ exp:%s\\\\tname:%s\\\\n",\\\n\\\t\\\t\\ \\ \\ \\ file_inode\\(dmabuf\\->file\\)\\->i_ino,\\\n\\\t\\\t\\ \\ \\ \\ dmabuf\\->size,\\\n\\\t\\\t\\ \\ \\ \\ file_count\\(dmabuf\\->file\\)\\ \\-\\ delta,\\\n\\\t\\\t\\ \\ \\ \\ dmabuf\\->ops\\->cache_sgt_mapping,\\\n\\\t\\\t\\ \\ \\ \\ dmabuf\\->exp_name\\?:"NULL",\\\n\\\t\\\t\\ \\ \\ \\ dmabuf\\->name\\?:"NULL"\\);',
+     '\tdmabuf_dump(s, "inode:%-8lu size(Byte):%-10zu count:%-2ld exp:%s\\\\tname:%s\\\\n",\n\t\t    file_inode(dmabuf->file)->i_ino,\n\t\t    dmabuf->size,\n\t\t    file_count(dmabuf->file) - delta,\n\t\t    dmabuf->exp_name?:"NULL",\n\t\t    dmabuf->name?:"NULL");', "mtk_heap_debug.c"),
+]
 def main():
     total = {name: 0 for name, *_ in RULES}
     touched = set()
