@@ -949,7 +949,6 @@ jobs:
           make -C common O="$HOME/out_k" ARCH=arm64 --eval='__p: ; @echo "DMP=[$(DEVICE_MODULES_PATH)]"' __p 2>&1 | tail -3 || true
 
       - name: 6 错误普查
-        if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         if: always()
         continue-on-error: true
         run: |
@@ -957,7 +956,6 @@ jobs:
           head -80 "$GITHUB_WORKSPACE/probe-census.txt" || true
 
       - name: 7 收集
-        if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         if: always()
         continue-on-error: true
         run: |
@@ -981,7 +979,6 @@ jobs:
           du -sh "$OUT"/* || true
 
       - name: 8 上传
-        if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         if: always()
         uses: actions/upload-artifact@v4
         with:
