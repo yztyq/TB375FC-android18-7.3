@@ -409,6 +409,44 @@ jobs:
           grep -rn 'clk_rate_request' "$C/include/linux/clk-provider.h" | head -20 >> "$O"
           wc -l "$O"
 
+      - name: 4i 采样 7.3 ASoC / pinctrl / napi / irqstat / ctl_table / dma-heap 头
+        continue-on-error: true
+        run: |
+          set +e
+          C="$HOME/k73/common"
+          T="$HOME/s4i.txt"
+          : > "$T"
+          sec() { echo "" >> "$T"; echo "########## $* ##########" >> "$T"; }
+          sec "ASoC 组件注册符号"
+          grep -rnE 'snd_soc_(register|unregister)_component|snd_soc_kcontrol_component|pcm_construct|pcm_destruct' "$C/include/sound/" >> "$T" 2>/dev/null
+          sec "struct snd_soc_component_driver"
+          awk '/^struct snd_soc_component_driver \{/,/^};/' "$C/include/sound/soc-component.h" >> "$T"
+          sec "struct snd_soc_component"
+          awk '/^struct snd_soc_component \{/,/^};/' "$C/include/sound/soc-component.h" >> "$T"
+          sec "enum pin_config_param"
+          awk '/^enum pin_config_param \{/,/^};/' "$C/include/linux/pinctrl/pinconf-generic.h" >> "$T"
+          sec "struct gpio_chip"
+          awk '/^struct gpio_chip \{/,/^};/' "$C/include/linux/gpio/driver.h" >> "$T"
+          sec "struct napi_struct"
+          awk '/^struct napi_struct \{/,/^};/' "$C/include/linux/netdevice.h" >> "$T"
+          sec "irqstat / irqdesc"
+          awk '/^struct irqstat \{/,/^};/' "$C/include/linux/irqdesc.h" >> "$T"
+          grep -rnE 'irq_get_nr_irqs|kstat_irqs' "$C/include/linux/irqdesc.h" "$C/include/linux/irq.h" >> "$T" 2>/dev/null
+          sec "struct ctl_table"
+          awk '/^struct ctl_table \{/,/^};/' "$C/include/linux/sysctl.h" >> "$T"
+          sec "struct dma_heap_ops"
+          awk '/^struct dma_heap_ops \{/,/^};/' "$C/include/linux/dma-heap.h" >> "$T"
+          sec "drm_panel 原型"
+          grep -nE 'drm_panel_(prepare|enable|disable|unprepare|get_modes)' "$C/include/drm/drm_panel.h" >> "$T"
+          sec "rps_map / rps_needed"
+          grep -rnE 'rps_map|rps_needed' "$C/include/linux/netdevice.h" "$C/net/core/dev.h" >> "$T" 2>/dev/null
+          sec "remoteproc 原型"
+          grep -nE 'rproc_(add|register|da_to_va|mem_entry_init|of_parse)|rproc_mem_entry' "$C/include/linux/remoteproc.h" >> "$T" 2>/dev/null
+          sec "ffa 分区/错误映射"
+          grep -nE 'ffa_to_linux_errno|ffa_linux_errmap|ffa_device_register|uuid_t' "$C/include/linux/arm_ffa.h" >> "$T" 2>/dev/null
+          wc -l "$T"
+          cat "$T"
+
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         continue-on-error: true
         run: |
