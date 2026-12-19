@@ -447,6 +447,40 @@ jobs:
           wc -l "$T"
           cat "$T"
 
+      - name: 4j 采样 7.3 ASoC kcontrol / ffa / sched / gpio / cfs_rq 头
+        continue-on-error: true
+        run: |
+          set +e
+          C="$HOME/k73/common"
+          T="$HOME/s4j.txt"
+          : > "$T"
+          sec() { echo "" >> "$T"; echo "########## $* ##########" >> "$T"; }
+          sec "ASoC kcontrol 访问器"
+          grep -rnE 'snd_soc_kcontrol|kcontrol_to_component|snd_kcontrol_chip|kcontrol_component' "$C/include/sound/" >> "$T" 2>/dev/null
+          sec "struct snd_kcontrol"
+          awk '/^struct snd_kcontrol \{/,/^};/' "$C/include/sound/control.h" >> "$T"
+          sec "struct ffa_mem_region"
+          awk '/^struct ffa_mem_region \{/,/^};/' "$C/include/linux/arm_ffa.h" >> "$T"
+          sec "struct ffa_partition_info"
+          awk '/^struct ffa_partition_info \{/,/^};/' "$C/include/linux/arm_ffa.h" >> "$T"
+          sec "ffa 原型与 ops"
+          grep -nE 'ffa_device_register|struct ffa_ops|ffa_dev_get_drvdata|ffa_partition_info|ffa_linux_errmap|ffa_to_linux_errno|ffa_mem_region' "$C/include/linux/arm_ffa.h" >> "$T" 2>/dev/null
+          sec "GPIOF_DIR / gpiod 方向"
+          grep -rnE 'GPIOF_DIR_(IN|OUT)|GPIOD_(IN|OUT)\b' "$C/include/linux/gpio/"*.h "$C/include/dt-bindings/gpio/gpio.h" >> "$T" 2>/dev/null
+          sec "struct cfs_rq"
+          awk '/^struct cfs_rq \{/,/^};/' "$C/kernel/sched/sched.h" >> "$T"
+          sec "struct task_group se / sched_entity 关键字"
+          grep -nE 'struct sched_entity[ 	]+se;|exec_clock|nr_migratory|rt_nr_migratory|dl_nr_migratory' "$C/kernel/sched/sched.h" >> "$T" 2>/dev/null
+          sec "struct irq_desc kstat"
+          awk '/^struct irq_desc \{/,/^};/' "$C/include/linux/irqdesc.h" >> "$T"
+          sec "irq nr 接口"
+          grep -rnE 'nr_irqs|irq_get_nr_irqs|for_each_irq_desc' "$C/include/linux/irq.h" "$C/include/linux/irqnr.h" >> "$T" 2>/dev/null
+          sec "remoteproc rproc_mem_entry"
+          awk '/^struct rproc_mem_entry \{/,/^};/' "$C/include/linux/remoteproc.h" >> "$T"
+          wc -l "$T"
+          cat "$T"
+
+
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         continue-on-error: true
         run: |
