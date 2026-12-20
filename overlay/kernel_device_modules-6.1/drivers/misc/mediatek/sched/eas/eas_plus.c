@@ -274,7 +274,7 @@ unsigned long mtk_em_cpu_energy(int gear_idx, struct em_perf_domain *pd,
 	 */
 	this_cpu = cpu = cpumask_first(to_cpumask(pd->cpus));
 	scale_cpu = arch_scale_cpu_capacity(cpu);
-	ps = &pd->table[pd->nr_perf_states - 1];
+	ps = &pd->em_table->state[pd->nr_perf_states - 1];
 #if IS_ENABLED(CONFIG_NONLINEAR_FREQ_CTL)
 	mtk_map_util_freq(NULL, max_util, ps->frequency, to_cpumask(pd->cpus), &freq,
 			eenv->wl_type);
@@ -295,7 +295,7 @@ unsigned long mtk_em_cpu_energy(int gear_idx, struct em_perf_domain *pd,
 	 * requested frequency.
 	 */
 	for (i = 0; i < pd->nr_perf_states; i++) {
-		ps = &pd->table[i];
+		ps = &pd->em_table->state[i];
 		if (ps->frequency >= freq)
 			break;
 	}
@@ -669,7 +669,7 @@ void check_for_migration(struct task_struct *p)
 
 		thre_idx = (pd->nr_perf_states >> 3) - 1;
 		if (thre_idx >= 0)
-			thre = pd->table[thre_idx].frequency;
+			thre = pd->em_table->state[thre_idx].frequency;
 
 		policy = cpufreq_cpu_get(cpu);
 		irq_log_store();
@@ -721,7 +721,7 @@ void check_for_migration(struct task_struct *p)
 
 			thre_rot_idx = (pd->nr_perf_states >> 1) - 1;
 			if (thre_rot_idx >= 0)
-				thre_rot = pd->table[thre_rot_idx].frequency;
+				thre_rot = pd->em_table->state[thre_rot_idx].frequency;
 
 			if (opp_curr > thre_rot) {
 				task_check_for_rotation(rq);
@@ -769,8 +769,8 @@ void mtk_hook_after_enqueue_task(void *data, struct rq *rq,
 
 #if IS_ENABLED(CONFIG_MTK_CPUFREQ_SUGOV_EXT)
 	irq_log_store();
-	sugov_data_ptr = &((struct mtk_rq *) rq->android_vendor_data1)->sugov_data;
-	sugov_data_ptr2 = &((struct mtk_rq *) this_rq->android_vendor_data1)->sugov_data;
+	sugov_data_ptr = &((struct mtk_rq *) rq)->sugov_data;
+	sugov_data_ptr2 = &((struct mtk_rq *) this_rq)->sugov_data;
 	if (READ_ONCE(sugov_data_ptr->enq_update_dsu_freq) == true
 			|| READ_ONCE(sugov_data_ptr2->enq_dvfs) == true) {
 		cpufreq_update_util(rq, 0);
