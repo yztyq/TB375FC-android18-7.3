@@ -951,6 +951,23 @@ RULES = [
     ("7.3 is_midr_in_range_list 单参", (".c", ".h"),
      'is_midr_in_range_list\\(([^,()]+),\\s*[^()]*\\)',
      'is_midr_in_range_list(\\1)', "cache-parity.c"),
+
+    # ---- #93 iommu gfp global / stale decls ----
+    ("7.3 iommu_map 全局补 gfp(1)", (".c", ".h"),
+     'IOMMU_READ \\| IOMMU_WRITE\\);',
+     'IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);', ""),
+    ("7.3 iommu_map 全局补 gfp(2)", (".c", ".h"),
+     'IOMMU_READ \\| IOMMU_WRITE \\| IOMMU_PRIV\\);',
+     'IOMMU_READ | IOMMU_WRITE | IOMMU_PRIV, GFP_KERNEL);', ""),
+    ("7.3 删厂商 cqhci_irq 旧声明", (".c", ".h"),
+     '\\nirqreturn_t cqhci_irq\\(struct mmc_host \\*mmc, int cmd_error, int data_error\\);',
+     '', ""),
+    ("7.3 teei_fp 删 send_fp_command 旧声明", (".c", ".h"),
+     '\\n[^\\n]*send_fp_command\\([^\\n]*\\);',
+     '', "fp_func.h"),
+    ("7.3 删 snd_soc_dapm_context 值类型用法(aw883xx)", (".c", ".h"),
+     'struct snd_soc_dapm_context \\*?dapm_context;',
+     'void *dapm_context;', "aw883xx"),
 ]
 
 
