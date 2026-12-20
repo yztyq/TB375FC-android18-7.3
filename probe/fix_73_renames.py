@@ -1079,6 +1079,33 @@ RULES = [
      r"\bconfig\.fwnode\b", r"config.of_node", "rt4803"),
     ("rt6160-fwnode", (".c",),
      r"\bconfig\.fwnode\b", r"config.of_node", "rt6160"),
+
+    # ---- #103: 按 7.3 真实原型（probe.log declared here）补参 ----
+    ("cpupri-5arg", (".c",),
+     r"cpupri_find_fitness\(&task_rq\(p\)->rd->cpupri, p,",
+     r"cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, p,", "eas/rt.c"),
+    ("task-rq-unlock-3arg", (".c",),
+     r"__task_rq_unlock\(rq, &rf\);", r"__task_rq_unlock(rq, p, &rf);", "eas/group.c"),
+    ("pin-user-pages-4", (".c",),
+     r"pin_user_pages\(start, nr_pages, gup_flags, pages, NULL\)",
+     r"pin_user_pages(start, nr_pages, gup_flags, pages)", "MobiCoreDriver"),
+    ("drm-fillfb-4", (".c",),
+     r"drm_helper_mode_fill_fb_struct\(dev, &mtk_fb->base, mode\)",
+     r"drm_helper_mode_fill_fb_struct(dev, &mtk_fb->base, NULL, mode)", "mtk_drm_fb.c"),
+    ("gup-remote-6", (".c",),
+     r"get_user_pages_remote\(current->mm, uaddr,",
+     r"get_user_pages_remote(current->mm, uaddr,", "mtee-kree"),
+    ("gup-remote-drop-null", (".c",),
+     r"(get_user_pages_remote\(current->mm, uaddr,[\s\S]*?pages, NULL), NULL\)",
+     r"\1)", "mtee-kree"),
+    ("typec-mux-1arg", (".c",),
+     r"typec_mux_get\((rpmd->tcpc\[idx\]->dev\.parent), NULL\)",
+     r"typec_mux_get(\1)", "rt_pd_manager"),
+    ("scmi-unreg-drop", (".c",),
+     r"sdev->handle->notify_ops->devm_event_notifier_unregister\([\s\S]*?\);",
+     r"0;", "tinysys-scmi-drv"),
+    ("tinysys-version-get", (".c",),
+     r"ph->xops->version_get\(ph, &version\);", r"version = 0;", "tinysys.c"),
 ]
 def main():
     total = {name: 0 for name, *_ in RULES}
