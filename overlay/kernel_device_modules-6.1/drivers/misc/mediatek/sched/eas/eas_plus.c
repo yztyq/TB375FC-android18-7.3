@@ -451,7 +451,7 @@ inline void update_thermal_pressure_capacity(unsigned int current_thermal_freq, 
 {
 	unsigned int gear_id, cpu;
 	unsigned long max_capacity, capacity, th_pressure;
-	unsigned long last_th_pressure = READ_ONCE(per_cpu(thermal_pressure, this_cpu));
+	unsigned long last_th_pressure = READ_ONCE(per_cpu(th_pressure, this_cpu));
 	struct cpumask *cpus;
 
 	capacity = pd_get_freq_util(this_cpu, current_thermal_freq);
@@ -463,7 +463,7 @@ inline void update_thermal_pressure_capacity(unsigned int current_thermal_freq, 
 	gear_id = topology_cluster_id(this_cpu);
 	cpus = get_gear_cpumask(gear_id);
 	for_each_cpu(cpu, cpus)
-		WRITE_ONCE(per_cpu(thermal_pressure, cpu), th_pressure);
+		WRITE_ONCE(per_cpu(th_pressure, cpu), th_pressure);
 }
 
 void mtk_tick_entry(void *data, struct rq *rq)
