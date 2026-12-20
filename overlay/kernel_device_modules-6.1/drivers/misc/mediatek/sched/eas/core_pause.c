@@ -337,7 +337,8 @@ int sched_pause_cpu(int cpu)
 	}
 
 	/* Prevent to pause the last 32 bit CPU */
-	if (cpu_dev->offline == true) {
+	/* 7.3 的 struct device 已无 offline 字段，用设备注册态等价判断 */
+	if (!device_is_registered(cpu_dev)) {
 		err = -EBUSY;
 		return err;
 	}
