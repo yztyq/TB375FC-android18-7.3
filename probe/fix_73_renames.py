@@ -990,6 +990,20 @@ RULES = [
     ("7.3 spi_device 无 master(gf_spi)", (".c", ".h"),
      '->master\\b',
      '->controller', "gf_spi_tee.c"),
+
+    # ---- #98 fix pattern misses ----
+    ("7.3 power_supply_config 无 of_node(通用)", (".c", ".h"),
+     '(\\w*cfg\\w*)\\.of_node = ([^;]+);',
+     '\\1.fwnode = of_fwnode_handle(\\2);', ""),
+    ("7.3 power_supply_desc 无 num_usb_types", (".c", ".h"),
+     '(->|\\.)num_usb_types\\b',
+     '\\1usb_types', ""),
+    ("7.3 cqhci_irq 只剩 3 参", (".c", ".h"),
+     'cqhci_irq\\(mmc, 0, ',
+     'cqhci_irq(mmc, ', ""),
+    ("7.3 is_midr_in_range_list 只收 ranges", (".c", ".h"),
+     'is_midr_in_range_list\\(\\s*[^,]+,\\s*([^)]+)\\)',
+     'is_midr_in_range_list(\\1)', ""),
 ]
 
 
