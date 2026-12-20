@@ -805,6 +805,17 @@ RULES = [
     ("7.3 全局 drm_panel_unprepare void 化", (".c", ".h"),
      'if[ \\t]*\\([ \\t]*drm_panel_unprepare\\(([^;()]*)\\)[ \\t]*\\)',
      'if (({ drm_panel_unprepare(\\1); 0; }))', ""),
+
+    # ---- #89 DITHER0 / power_supply fwnode / scpsys opp ----
+    ("7.3 DDP_COMPONENT_DITHER 改 DITHER0", (".c", ".h"),
+     '\\bDDP_COMPONENT_DITHER\\b',
+     'DDP_COMPONENT_DITHER0', ""),
+    ("7.3 power_supply_config.of_node 改 fwnode", (".c", ".h"),
+     '\\n([ \\t]*)\\.of_node([ \\t]*)=([ \\t]*)([^,\\n]*),',
+     '\\n\\1.fwnode\\2=\\3of_fwnode_handle(\\4),', ""),
+    ("7.3 scpsys 删 opp_to_performance_state", (".c", ".h"),
+     '\\n[ \\t]*\\.opp_to_performance_state[ \\t]*=[ \\t]*[^,\\n]*,',
+     '', ""),
 ]
 
 
