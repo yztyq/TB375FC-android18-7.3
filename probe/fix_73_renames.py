@@ -1004,9 +1004,43 @@ RULES = [
     ("7.3 is_midr_in_range_list 只收 ranges", (".c", ".h"),
      'is_midr_in_range_list\\(\\s*[^,]+,\\s*([^)]+)\\)',
      'is_midr_in_range_list(\\1)', ""),
+    # ---- #100: vcodec modalias / trusty find_vqs / fence array / mdw signal ----
+    ("vdec-modalias-off", (".c",),
+     r"MODULE_DEVICE_TABLE\(of, mtk_vcodec_match\);",
+     r"/* MTK7.3: modalias table removed */", "mtk-vcodec"),
+    ("venc-modalias-off", (".c",),
+     r"MODULE_DEVICE_TABLE\(of, mtk_vcodec_enc_match\);",
+     r"/* MTK7.3: modalias table removed */", "mtk-vcodec"),
+    ("trusty-findvqs-5arg", (".c",),
+     r"find_vqs\(vdev, 2, vqs, vq_cbs, vq_names, NULL,\n\s*NULL\)",
+     r"find_vqs(vdev, 2, vqs, vq_cbs, vq_names)", "trusty"),
+    ("fence-array-4arg", (".c",),
+     r"dma_fence_array_create\(([^;]*?), 0, false\);",
+     r"dma_fence_array_create(\1, 0);", "mtk-vcodec_fence"),
+    ("mdw-signal-void", (".c",),
+     r"if \(dma_fence_signal\(f\)\) \{",
+     "dma_fence_signal(f);\n\t\tif (0) {", "apusys"),
+    # ---- #100: 7.3 async notifier 2 参 / subdev 不透明 ----
+    ("async-nf-init-2arg", (".c",),
+     r"v4l2_async_nf_init\(&pfdev->notifier\);",
+     r"v4l2_async_nf_init(&pfdev->notifier, &dev->dev);", "flashlight"),
+    ("async-parse-drop", (".c",),
+     r"v4l2_async_nf_parse_fwnode_endpoints\s*\([^;]*?\)",
+     r"0", "flashlight"),
+    # ---- #100: gz_ffa 符号与 7.3 arm_ffa.h 撞名 ----
+    ("gz-ffa-errmap-rename", (".c",),
+     r"\bffa_linux_errmap\b", r"gz_ffa_linux_errmap", "geniezone"),
+    ("gz-ffa-errno-rename", (".c",),
+     r"\bffa_to_linux_errno\b", r"gz_ffa_to_linux_errno", "geniezone"),
+    # ---- #100: aw883xx 把 _Generic 宏当函数指针用 ----
+    ("aw883xx-reg-null", (".c",),
+     r"\.register_codec = snd_soc_register_component,",
+     r".register_codec = NULL,", "aw883xx"),
+    ("aw883xx-unreg-null", (".c",),
+     r"\.unregister_codec = snd_soc_unregister_component,",
+     r".unregister_codec = NULL,", "aw883xx"),
+
 ]
-
-
 def main():
     total = {name: 0 for name, *_ in RULES}
     touched = set()
