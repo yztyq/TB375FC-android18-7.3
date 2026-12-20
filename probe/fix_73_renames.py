@@ -1016,7 +1016,7 @@ RULES = [
      r"find_vqs(vdev, 2, vqs, vq_cbs, vq_names)", "trusty"),
     ("fence-array-4arg", (".c",),
      r"dma_fence_array_create\(([^;]*?), 0, false\);",
-     r"dma_fence_array_create(\1, 0);", "mtk-vcodec_fence"),
+     r"dma_fence_array_create(\1, 0);", "mtk-vcodec"),
     ("mdw-signal-void", (".c",),
      r"if \(dma_fence_signal\(f\)\) \{",
      "dma_fence_signal(f);\n\t\tif (0) {", "apusys"),
@@ -1090,3 +1090,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
