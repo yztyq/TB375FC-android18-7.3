@@ -968,6 +968,11 @@ RULES = [
     ("7.3 删 snd_soc_dapm_context 值类型用法(aw883xx)", (".c", ".h"),
      'struct snd_soc_dapm_context \\*?dapm_context;',
      'void *dapm_context;', "aw883xx"),
+
+    # ---- #95 thermal_pressure -> th_pressure ----
+    ("7.3 thermal_pressure 改名 th_pressure", (".c", ".h"),
+     '\\bthermal_pressure\\b',
+     'th_pressure', ""),
 ]
 
 
