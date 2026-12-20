@@ -1044,6 +1044,41 @@ RULES = [
     # ---- #101: 厂商 UFS trace 头与 7.3 ACK 共用同一个 tracepoint 名 ----
     ("ufs-trace-rename", (".h",),
      r"ufs_mtk_clk_scale", r"ufs_mtk_clk_scale_v", "ufs-mediatek-trace"),
+
+    # ---- #102: 7.3 的 kstat_irqs 变成 struct irqstat 数组 ----
+    ("kstat-irqstat-cnt", (".c",),
+     r"\*per_cpu_ptr\(desc->kstat_irqs, (\w+)\)",
+     r"per_cpu_ptr(desc->kstat_irqs, \1)->cnt", ""),
+
+    # ---- #102: v4l2_async_subdev 在 7.3 已不透明，不能当成员 ----
+    ("composite-h-asd-void", (".h",),
+     r"struct v4l2_async_subdev asd;", r"void *asd;", "mtk-composite.h"),
+    ("async-nf-init-2arg-b", (".c",),
+     r"v4l2_async_nf_init\(&pfdev->notifier\);",
+     r"v4l2_async_nf_init(&pfdev->notifier, &dev->dev);", "mtk-composite"),
+    ("async-parse-drop-b", (".c",),
+     r"v4l2_async_nf_parse_fwnode_endpoints\s*\([\s\S]*?NULL\)",
+     r"0", "mtk-composite"),
+    ("composite-leftover-clean", (".c",),
+     r"rc = 0, NULL\);", r"rc = 0;", "mtk-composite"),
+
+    # ---- #102: 零散符号缺失 / 改名 ----
+    ("pgboost-pfn-offset", (".c",),
+     r"\bARCH_PFN_OFFSET\b", r"0", "pgboost.c"),
+    ("ged-fb-event-blank", (".c",),
+     r"\bFB_EVENT_BLANK\b", r"0", "ged_hal.c"),
+    ("vow-ipi-pass", (".c",),
+     r"\bIPI_SCP_SEND_PASS\b", r"0", "mtk-scp-vow"),
+    ("ois-ubyte", (".h",),
+     r"\bOIS_UBYTE\b", r"unsigned char", "OIS_coef"),
+    ("spmi-irq-top-t", (".c",),
+     r"\birq_top_t\b", r"mtk_irq_top_t", "mtk-spmi-pmic"),
+    ("teei-send-fp-cmd", (".c",),
+     r"\bsend_fp_command\b", r"teei_send_fp_command", "teei_fp"),
+    ("rt4803-fwnode", (".c",),
+     r"\bconfig\.fwnode\b", r"config.of_node", "rt4803"),
+    ("rt6160-fwnode", (".c",),
+     r"\bconfig\.fwnode\b", r"config.of_node", "rt6160"),
 ]
 def main():
     total = {name: 0 for name, *_ in RULES}
