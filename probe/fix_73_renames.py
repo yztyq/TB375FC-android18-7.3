@@ -973,6 +973,23 @@ RULES = [
     ("7.3 thermal_pressure 改名 th_pressure", (".c", ".h"),
      '\\bthermal_pressure\\b',
      'th_pressure', ""),
+
+    # ---- #97 power_supply / drm color / spi master ----
+    ("7.3 power_supply_config 无 of_node(通用赋值)", (".c", ".h"),
+     '(\\w+cfg\\w*)\\.of_node = ([^;]+);',
+     '\\1.fwnode = of_fwnode_handle(\\2);', ""),
+    ("7.3 power_supply_desc 无 num_usb_types", (".c", ".h"),
+     '\\.num_usb_types\\b',
+     '.usb_types', ""),
+    ("7.3 DRM_COLOR_FORMAT_RGB444 不存在", (".c", ".h"),
+     '\\bDRM_COLOR_FORMAT_RGB444\\b',
+     'DP_COLOR_FORMAT_RGB_444', ""),
+    ("7.3 spi_device 无 master(nt36xx)", (".c", ".h"),
+     '->master\\b',
+     '->controller', "nt36xxx.c"),
+    ("7.3 spi_device 无 master(gf_spi)", (".c", ".h"),
+     '->master\\b',
+     '->controller', "gf_spi_tee.c"),
 ]
 
 
