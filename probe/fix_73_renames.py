@@ -1040,6 +1040,10 @@ RULES = [
      r"\.unregister_codec = snd_soc_unregister_component,",
      r".unregister_codec = NULL,", "aw883xx"),
 
+
+    # ---- #101: 厂商 UFS trace 头与 7.3 ACK 共用同一个 tracepoint 名 ----
+    ("ufs-trace-rename", (".h",),
+     r"ufs_mtk_clk_scale", r"ufs_mtk_clk_scale_v", "ufs-mediatek-trace"),
 ]
 def main():
     total = {name: 0 for name, *_ in RULES}
