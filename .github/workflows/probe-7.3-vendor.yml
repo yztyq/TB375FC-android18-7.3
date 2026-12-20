@@ -602,7 +602,9 @@ jobs:
           # 打开这个选项即可把字段要回来，不必改签名。
           # 参考 xaga（MT6895 android18-7.3 已实机跑通）的取舍：只保留框架，关掉
           # 具体型号/调试类子驱动。这几项在 7.3 上结构变动最大、对开机非必需。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_SCHED_GROUP_AWARE is not set\n' > "$HOME/mgk_builtin.frag"
+          # 注：SCHED_GROUP_AWARE 不能关——厂商头里 struct gas_margin_thr 的定义
+          # 就挂在这个配置项下，关掉只留前向声明，sched_main.c 立刻 6 条 incomplete。
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
