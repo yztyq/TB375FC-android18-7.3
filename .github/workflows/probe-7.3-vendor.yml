@@ -604,7 +604,7 @@ jobs:
           # 具体型号/调试类子驱动。这几项在 7.3 上结构变动最大、对开机非必需。
           # 注：SCHED_GROUP_AWARE 不能关——厂商头里 struct gas_margin_thr 的定义
           # 就挂在这个配置项下，关掉只留前向声明，sched_main.c 立刻 6 条 incomplete。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n' > "$HOME/mgk_builtin.frag"
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
@@ -973,6 +973,10 @@ jobs:
           # trace/hooks/{creds,binder,audio_usboffload}.h 在 7.3-lts 的 include/trace/hooks/ 里也不存在了。
           mkdir -p "$CINC/asm-generic" "$CINC/trace/hooks"
           printf '#include <linux/gpio.h>\n#include <linux/of_gpio.h>\n' > "$CINC/asm-generic/gpio.h"
+          # dma-buf heaps 里 mtk_sec_heap.c 用 <page_pool.h> 这种顶层名，转发到 7.3 的真身。
+          printf '#include <net/page_pool.h>\n' > "$CINC/page_pool.h"
+          # ARCH_NR_GPIOS 在 7.3 删了；厂商 pinctrl debug 只是拿它当数组上界。
+          printf '#ifndef ARCH_NR_GPIOS\n#define ARCH_NR_GPIOS 512\n#endif\n' >> "$CINC/asm-generic/gpio.h"
           for h in creds binder audio_usboffload; do
             printf '#pragma once\n#include <linux/types.h>\n' > "$CINC/trace/hooks/$h.h"
           done
@@ -998,7 +1002,7 @@ jobs:
           # #109：7.3-lts 的 vendor hook 头里已经没有下面这批 hook（creds/binder/audio_usboffload
           # 三个头整个被删，rwsem/cgroup/syscall_check 里对应的 tracepoint 也没了），
           # 厂商 task_turbo / mkp_demo / usb_xhci 还在注册它们，这里给空实现，功能降级但能编能跑。
-          printf '%s\n' '#define register_trace_android_vh_binder_transaction_init(fn, data) (0)' '#define unregister_trace_android_vh_binder_transaction_init(fn, data) (0)' '#define register_trace_android_vh_binder_set_priority(fn, data) (0)' '#define unregister_trace_android_vh_binder_set_priority(fn, data) (0)' '#define register_trace_android_vh_binder_restore_priority(fn, data) (0)' '#define unregister_trace_android_vh_binder_restore_priority(fn, data) (0)' '#define register_trace_android_vh_audio_usb_offload_connect(fn, data) (0)' '#define unregister_trace_android_vh_audio_usb_offload_connect(fn, data) (0)' '#define register_trace_android_vh_alter_rwsem_list_add(fn, data) (0)' '#define unregister_trace_android_vh_alter_rwsem_list_add(fn, data) (0)' '#define register_trace_android_vh_rwsem_init(fn, data) (0)' '#define unregister_trace_android_vh_rwsem_init(fn, data) (0)' '#define register_trace_android_vh_rwsem_wake(fn, data) (0)' '#define unregister_trace_android_vh_rwsem_wake(fn, data) (0)' '#define register_trace_android_vh_rwsem_write_finished(fn, data) (0)' '#define unregister_trace_android_vh_rwsem_write_finished(fn, data) (0)' '#define register_trace_android_vh_cgroup_set_task(fn, data) (0)' '#define unregister_trace_android_vh_cgroup_set_task(fn, data) (0)' '#define register_trace_android_vh_check_bpf_syscall(fn, data) (0)' '#define unregister_trace_android_vh_check_bpf_syscall(fn, data) (0)' '#define register_trace_android_vh_check_file_open(fn, data) (0)' '#define unregister_trace_android_vh_check_file_open(fn, data) (0)' '#define register_trace_android_vh_check_mmap_file(fn, data) (0)' '#define unregister_trace_android_vh_check_mmap_file(fn, data) (0)' '#define register_trace_android_vh_syscall_prctl_finished(fn, data) (0)' '#define unregister_trace_android_vh_syscall_prctl_finished(fn, data) (0)' >> "$HOME/vprelude.h"
+          printf '%s\n' '#define register_trace_android_vh_binder_transaction_init(fn, data) (0)' '#define unregister_trace_android_vh_binder_transaction_init(fn, data) (0)' '#define register_trace_android_vh_binder_set_priority(fn, data) (0)' '#define unregister_trace_android_vh_binder_set_priority(fn, data) (0)' '#define register_trace_android_vh_binder_restore_priority(fn, data) (0)' '#define unregister_trace_android_vh_binder_restore_priority(fn, data) (0)' '#define register_trace_android_vh_audio_usb_offload_connect(fn, data) (0)' '#define unregister_trace_android_vh_audio_usb_offload_connect(fn, data) (0)' '#define register_trace_android_vh_cgroup_set_task(fn, data) (0)' '#define unregister_trace_android_vh_cgroup_set_task(fn, data) (0)' >> "$HOME/vprelude.h"
           grep -c "register_trace_android_vh" "$HOME/vprelude.h" || true
           # 诊断：governor.h 到底在不在厂商树里（apusys power + ufs-dbg 都缺它）
           find "$KDM" -name "governor.h" 2>/dev/null | head -5 || true
