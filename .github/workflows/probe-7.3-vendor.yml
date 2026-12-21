@@ -614,7 +614,7 @@ jobs:
           #     iommu_ops.pgsize_bitmap / IOMMU_DEV_FEAT_*），在 7.3 上单文件 21 条 error。
           #     显示/存储走的是另一套 mtk_iommu（CONFIG_MTK_IOMMU，内置），
           #     所以先摘掉这份模块、保开机链路，等 DTS 阶段再决定要不要按 7.3 API 移植。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_MKP is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_PMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_LMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_MPAM_MON is not set\n' > "$HOME/mgk_builtin.frag"
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_MKP is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_PMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_LMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_MPAM_MON is not set\n# CONFIG_DMABUF_HEAPS_MTK_MM is not set\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
@@ -762,6 +762,13 @@ jobs:
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/mcupm/include"
           VINC="$VINC -I$KDM_ABS/drivers/gpu/mediatek/gpueb/include"
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/trusted_mem"
+          # #119：这三处 include 写的是带父目录的形式，要 -I 父级而不是 include/ 本身：
+          #   <include/mcupm_ipi_id.h>  -> -I .../mcupm
+          #   <include/gpueb_ipi.h>     -> -I .../gpu/mediatek/gpueb
+          #   <mt-plat/fpsgo_common.h>  -> -I .../performance/fpsgo_v3
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/mcupm"
+          VINC="$VINC -I$KDM_ABS/drivers/gpu/mediatek/gpueb"
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/performance/fpsgo_v3"
           src=""
           for a in "$@"; do
             case "$a" in
@@ -989,14 +996,28 @@ jobs:
           cp "$GITHUB_WORKSPACE/probe/shim/compat_min_heap_61.h" "$CINC/linux/min_heap.h"
           # #118：7.3 早已删除 <asm-generic/gpio.h>（6.4 起并入 linux/gpio/driver.h），
           # 厂商 imgsensor 的 camera_hw/gpio/gpio.h 还在包含它。给一个转发垫片。
+          # #119：pinctrl-mtk-common-v2_debug.c 用 ARCH_NR_GPIOS 做 GPIO 号上界，
+          # 这个宏原来就定义在 asm-generic/gpio.h 里（随文件一起被删），这里补回默认值。
           mkdir -p "$CINC/asm-generic"
-          printf '#include <linux/gpio/driver.h>\n' > "$CINC/asm-generic/gpio.h"
+          printf '#ifndef __COMPAT_ASM_GENERIC_GPIO_H\n#define __COMPAT_ASM_GENERIC_GPIO_H\n#ifndef ARCH_NR_GPIOS\n#define ARCH_NR_GPIOS 512\n#endif\n#include <linux/gpio/driver.h>\n#endif\n' \
+            > "$CINC/asm-generic/gpio.h"
+          # #119：UFS 的 trace 头在 ACK 树里，里面还留着 6.1 时代的 __SCT__ 静态调用名，
+          # 7.3 已统一改成 __SCK__。上一轮只 sed 了带完整符号名的那一种写法，漏了别的形态，
+          # 这轮直接把 windows/ufs 目录下所有 __SCT__ 全换成 __SCK__。
+          grep -rl '__SCT__' "$HOME/k73/common/drivers/ufs" 2>/dev/null \
+            | xargs -r sed -i 's/__SCT__/__SCK__/g' || true
+          echo "ufs 目录 __SCT__ 残留: $(grep -rl '__SCT__' "$HOME/k73/common/drivers/ufs" 2>/dev/null | wc -l)"
           # #118：厂商 apusys power/2.5/governor/*.c 里 #include "governor.h"，
           # 但那棵树里同名头文件已经改名为 inc/apu_gov.h（governor.h 整份缺失）。
           # 用 overlay 补一个转发头，保持原文件名可用，不动任何代码。
-          mkdir -p "../$KDM/drivers/misc/mediatek/apusys/power/2.5/governor"
+          # #119 修正：#118 里写成了 "../$KDM/..."，但这一步的 cwd 是 $HOME/k73（不是 common），
+          # 于是 mkdir -p 静默建到了 $HOME/common-modules/... 这个空目录，
+          # 真正的厂商树里 governor.h 依然不存在（6 条 error 全部复现）。这里改用绝对路径。
+          GOVDIR="$HOME/k73/$KDM/drivers/misc/mediatek/apusys/power/2.5/governor"
+          mkdir -p "$GOVDIR"
           printf '#ifndef __APU_GOVERNOR_FWD_H\n#define __APU_GOVERNOR_FWD_H\n#include "apu_gov.h"\n#endif\n' \
-            > "../$KDM/drivers/misc/mediatek/apusys/power/2.5/governor/governor.h"
+            > "$GOVDIR/governor.h"
+          echo "governor.h: $(wc -c < "$GOVDIR/governor.h" 2>/dev/null || echo MISS) 字节"
           # #118：7.3 没有 trace/hooks/audio_usboffload.h（MTK 6.1 私有 hook 头），
           # 但 usb_xhci 的 xhci-mtk.c / quirks.c 只是 include 了它、一条 hook 都没调用，
           # 属于空引用 —— 直接删掉该 include 行，零功能损失。
