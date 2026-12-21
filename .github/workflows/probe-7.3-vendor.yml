@@ -968,6 +968,14 @@ jobs:
           # 只有让 compat_inc 排在 kbuild -I 前面，厂商 TU 才整个换到 6.1 版。
           mkdir -p "$CINC/linux"
           cp "$GITHUB_WORKSPACE/probe/shim/compat_min_heap_61.h" "$CINC/linux/min_heap.h"
+          # #109：7.3 删掉的头，给厂商代码留路径转发的空垫片。
+          # asm-generic/gpio.h 在 6.5 就从主树删了，内容已并入 linux/gpio.h + linux/of_gpio.h。
+          # trace/hooks/{creds,binder,audio_usboffload}.h 在 7.3-lts 的 include/trace/hooks/ 里也不存在了。
+          mkdir -p "$CINC/asm-generic" "$CINC/trace/hooks"
+          printf '#include <linux/gpio.h>\n#include <linux/of_gpio.h>\n' > "$CINC/asm-generic/gpio.h"
+          for h in creds binder audio_usboffload; do
+            printf '#pragma once\n#include <linux/types.h>\n' > "$CINC/trace/hooks/$h.h"
+          done
           # 厂商 ufs-mediatek-trace.h 和 ACK 树 drivers/ufs/host 下同名头共用同一个 include guard，
           # define_trace.h 里的 include 走 TRACE_INCLUDE_PATH="."，会先在 -I 里命中 ACK 那份，
           # 于是同一 TU 里 TRACE_EVENT 被定义两遍，__SCK__/__SCT__ 撞成 undeclared（#105 那 1 条）。
@@ -987,6 +995,40 @@ jobs:
           echo "DEVICE_MODULES_PATH=$DEVICE_MODULES_PATH"
           ls "$KDM/Kconfig.ext" || true
 
+          # #109：7.3-lts 的 vendor hook 头里已经没有下面这批 hook（creds/binder/audio_usboffload
+          # 三个头整个被删，rwsem/cgroup/syscall_check 里对应的 tracepoint 也没了），
+          # 厂商 task_turbo / mkp_demo / usb_xhci 还在注册它们，这里给空实现，功能降级但能编能跑。
+          cat >> "$HOME/vprelude.h" <<'HOOKEOF'
+#define register_trace_android_vh_binder_transaction_init(fn, data) (0)
+#define unregister_trace_android_vh_binder_transaction_init(fn, data) (0)
+#define register_trace_android_vh_binder_set_priority(fn, data) (0)
+#define unregister_trace_android_vh_binder_set_priority(fn, data) (0)
+#define register_trace_android_vh_binder_restore_priority(fn, data) (0)
+#define unregister_trace_android_vh_binder_restore_priority(fn, data) (0)
+#define register_trace_android_vh_audio_usb_offload_connect(fn, data) (0)
+#define unregister_trace_android_vh_audio_usb_offload_connect(fn, data) (0)
+#define register_trace_android_vh_alter_rwsem_list_add(fn, data) (0)
+#define unregister_trace_android_vh_alter_rwsem_list_add(fn, data) (0)
+#define register_trace_android_vh_rwsem_init(fn, data) (0)
+#define unregister_trace_android_vh_rwsem_init(fn, data) (0)
+#define register_trace_android_vh_rwsem_wake(fn, data) (0)
+#define unregister_trace_android_vh_rwsem_wake(fn, data) (0)
+#define register_trace_android_vh_rwsem_write_finished(fn, data) (0)
+#define unregister_trace_android_vh_rwsem_write_finished(fn, data) (0)
+#define register_trace_android_vh_cgroup_set_task(fn, data) (0)
+#define unregister_trace_android_vh_cgroup_set_task(fn, data) (0)
+#define register_trace_android_vh_check_bpf_syscall(fn, data) (0)
+#define unregister_trace_android_vh_check_bpf_syscall(fn, data) (0)
+#define register_trace_android_vh_check_file_open(fn, data) (0)
+#define unregister_trace_android_vh_check_file_open(fn, data) (0)
+#define register_trace_android_vh_check_mmap_file(fn, data) (0)
+#define unregister_trace_android_vh_check_mmap_file(fn, data) (0)
+#define register_trace_android_vh_syscall_prctl_finished(fn, data) (0)
+#define unregister_trace_android_vh_syscall_prctl_finished(fn, data) (0)
+HOOKEOF
+          grep -c "register_trace_android_vh" "$HOME/vprelude.h" || true
+          # 诊断：governor.h 到底在不在厂商树里（apusys power + ufs-dbg 都缺它）
+          find "$KDM" -name "governor.h" 2>/dev/null | head -5 || true
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
             KCFLAGS="$KCFLAGS" -j"$(nproc)" -O -k Image modules \
             > "$HOME/probe.log" 2>&1 || echo "make failed (expected during probe)"
