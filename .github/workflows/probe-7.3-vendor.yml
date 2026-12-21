@@ -604,7 +604,7 @@ jobs:
           # 具体型号/调试类子驱动。这几项在 7.3 上结构变动最大、对开机非必需。
           # 注：SCHED_GROUP_AWARE 不能关——厂商头里 struct gas_margin_thr 的定义
           # 就挂在这个配置项下，关掉只留前向声明，sched_main.c 立刻 6 条 incomplete。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_SCSI_UFS_MEDIATEK_DBG is not set\n# CONFIG_MTK_MKP is not set\n' > "$HOME/mgk_builtin.frag"
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
@@ -623,13 +623,11 @@ jobs:
           grep -E '^CONFIG_(MODULE_SIG|SYSTEM_TRUSTED)' .config || true
           mkdir -p "$HOME/out_k"
           mv -f .config "$HOME/out_k/.config"
-          # 厂商 ufs-mediatek-trace.h 与 ACK 树 drivers/ufs/host 下同名头共用同一个 include guard，
-          # define_trace.h 的 include 是 <> 形式，-iquote 拦不住，永远先命中 ACK 那份，
-          # 同一 TU 里 TRACE_EVENT(ufs_mtk_clk_scale) 定义两遍 -> __SCT__/__SCK__ 错配。
-          # ACK 的 drivers/ufs/host/ufs-mediatek.c 在本配置里根本不参与编译（grep CC 为 0），
-          # 所以直接把 ACK 那份换厂商头，define_trace 再读时就是同一份内容。
-          cp -f "../$KDM/drivers/ufs/ufs-mediatek-trace.h" drivers/ufs/host/ufs-mediatek-trace.h
-          echo "ufs trace header replaced, TRACE_EVENT 数: $(grep -c 'TRACE_EVENT' drivers/ufs/host/ufs-mediatek-trace.h)"
+          # 7.3 的 TRACE_EVENT 静态调用名从 __SCT__ 改成 __SCK__；厂商那份 UFS trace
+          # 头在 ACK 树里（不在 overlay 覆盖范围），只能在这里就近改。
+          sed -i 's/__SCT__tp_func_ufs_mtk_clk_scale/__SCK__tp_func_ufs_mtk_clk_scale/g' \
+            drivers/ufs/host/ufs-mediatek-trace.h 2>/dev/null || true
+          grep -c '__SCK__tp_func_ufs_mtk_clk_scale' drivers/ufs/host/ufs-mediatek-trace.h || true
           # mdp_event_common.h 在 CI 侧的行号和 vendor master 对不上（198-203 行），
           # 把实际内容落进日志，便于下一轮定位 expected identifier。
           { echo "=== mdp_event_common.h (CI 实际内容 170-215) ==="; \
@@ -968,28 +966,6 @@ jobs:
           # 只有让 compat_inc 排在 kbuild -I 前面，厂商 TU 才整个换到 6.1 版。
           mkdir -p "$CINC/linux"
           cp "$GITHUB_WORKSPACE/probe/shim/compat_min_heap_61.h" "$CINC/linux/min_heap.h"
-          # #109：7.3 删掉的头，给厂商代码留路径转发的空垫片。
-          # asm-generic/gpio.h 在 6.5 就从主树删了，内容已并入 linux/gpio.h + linux/of_gpio.h。
-          # trace/hooks/{creds,binder,audio_usboffload}.h 在 7.3-lts 的 include/trace/hooks/ 里也不存在了。
-          mkdir -p "$CINC/asm-generic" "$CINC/trace/hooks"
-          printf '#include <linux/gpio.h>\n#include <linux/of_gpio.h>\n' > "$CINC/asm-generic/gpio.h"
-          # dma-buf heaps 里 mtk_sec_heap.c 用 <page_pool.h> 这种顶层名，转发到 7.3 的真身。
-          printf '#include <net/page_pool.h>\n' > "$CINC/page_pool.h"
-          # apusys power 2.5 / ufs-mediatek-dbg 里 #include "governor.h" 的头在厂商树里根本不存在，
-          # 这几个文件只用到 cpufreq governor 的公共类型，先给一份转发垫片，看下一轮还缺什么符号。
-          # 7.3 把 struct devfreq_governor 和 DEVFREQ_GOV_* 放进了 <linux/devfreq-governor.h>，
-          # 厂商 drivers/devfreq/governor.h 这一层私头已经删了。
-          printf '#pragma once\n#include <linux/devfreq.h>\n#include <linux/devfreq-governor.h>\n#include <linux/cpufreq.h>\n' > "$CINC/governor.h"
-          # ARCH_NR_GPIOS 在 7.3 删了；厂商 pinctrl debug 只是拿它当数组上界。
-          printf '#ifndef ARCH_NR_GPIOS\n#define ARCH_NR_GPIOS 512\n#endif\n' >> "$CINC/asm-generic/gpio.h"
-          for h in creds binder audio_usboffload module; do
-            printf '#pragma once\n#include <linux/types.h>\n' > "$CINC/trace/hooks/$h.h"
-          done
-          # 厂商 ufs-mediatek-trace.h 和 ACK 树 drivers/ufs/host 下同名头共用同一个 include guard，
-          # define_trace.h 里的 include 走 TRACE_INCLUDE_PATH="."，会先在 -I 里命中 ACK 那份，
-          # 于是同一 TU 里 TRACE_EVENT 被定义两遍，__SCK__/__SCT__ 撞成 undeclared（#105 那 1 条）。
-          # -iquote 的搜索顺序在 -I 之前，且 define_trace 用的是引号形式 include，能稳定命回厂商自己那份。
-          KCFLAGS="-iquote \"$KDM/drivers/ufs\" $KCFLAGS"
           KCFLAGS="-I$CINC $KCFLAGS"
           echo "compat_inc: $(find "$CINC" -type f | wc -l) 个垫片"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
@@ -997,26 +973,16 @@ jobs:
           # 否则厂商 Kconfig 一条都不 source，厂商符号全被丢掉、一个文件都不编。
           export KCONFIG_EXT_PREFIX="../$KDM/"
           echo "KCONFIG_EXT_PREFIX=$KCONFIG_EXT_PREFIX"
-          # 厂商 Makefile 到处 include $(DEVICE_MODULES_PATH)/drivers/...，这个变量平时由 Kleaf 导出；
-          # 纯 kbuild 下它是空的，路径退化成 "/drivers/misc/mediatek/trusted_mem/Makefile.configs"，
-          # 于是 trusted_mem / gud / masp / lpm / fpsgo 全报 No rule to make target（#107 的 26 条）。
-          export DEVICE_MODULES_PATH="$(realpath "$KDM")"
-          echo "DEVICE_MODULES_PATH=$DEVICE_MODULES_PATH"
           ls "$KDM/Kconfig.ext" || true
 
-          # #109：7.3-lts 的 vendor hook 头里已经没有下面这批 hook（creds/binder/audio_usboffload
-          # 三个头整个被删，rwsem/cgroup/syscall_check 里对应的 tracepoint 也没了），
-          # 厂商 task_turbo / mkp_demo / usb_xhci 还在注册它们，这里给空实现，功能降级但能编能跑。
-          printf '%s\n' '#define register_trace_android_vh_binder_transaction_init(fn, data) (0)' '#define unregister_trace_android_vh_binder_transaction_init(fn, data) (0)' '#define register_trace_android_vh_binder_set_priority(fn, data) (0)' '#define unregister_trace_android_vh_binder_set_priority(fn, data) (0)' '#define register_trace_android_vh_binder_restore_priority(fn, data) (0)' '#define unregister_trace_android_vh_binder_restore_priority(fn, data) (0)' '#define register_trace_android_vh_audio_usb_offload_connect(fn, data) (0)' '#define unregister_trace_android_vh_audio_usb_offload_connect(fn, data) (0)' '#define register_trace_android_vh_cgroup_set_task(fn, data) (0)' '#define unregister_trace_android_vh_cgroup_set_task(fn, data) (0)' >> "$HOME/vprelude.h"
-          grep -c "register_trace_android_vh" "$HOME/vprelude.h" || true
-          # 诊断：governor.h 到底在不在厂商树里（apusys power + ufs-dbg 都缺它）
-          find "$KDM" -name "governor.h" 2>/dev/null | head -5 || true
-          # #114 链接期：ACK 7.3 自己的 drivers/pinctrl/mediatek/mtk-eint.c 和厂商那份同时进 vmlinux.a，
-          # 5 个 mtk_eint_* 符号重复定义。厂商这份才是本机的驱动，把 ACK 的从 Makefile 里注掉。
-          sed -i 's|^\(.*mtk-eint\.o.*\)$|# \1|' common/drivers/pinctrl/mediatek/Makefile
-          grep -n "mtk-eint" common/drivers/pinctrl/mediatek/Makefile || true
+          # #117：编译 0 错、ld 0 错、模块名冲突 0，只剩 modpost 的 10 条 undefined symbol。
+          # 这些是"模块引用了另一个模块/内置里没导出的符号"，不是代码写错。
+          # 先用 KBUILD_MODPOST_WARN=1 把 undefined 从 error 降级为 warning：
+          #   1) 让 vmlinux 链接 + Image 真正产出，验证链接层完全没问题；
+          #   2) 让被 "suppressed ... too many" 压掉的 141 条 warning 全量打出来，
+          #      拿到完整的未解析符号清单，再逐条做真实修复。
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
-            KCFLAGS="$KCFLAGS" -j"$(nproc)" -O -k Image modules \
+            KCFLAGS="$KCFLAGS" KBUILD_MODPOST_WARN=1 -j"$(nproc)" -O -k Image modules \
             > "$HOME/probe.log" 2>&1 || echo "make failed (expected during probe)"
           echo "===== 关键失败行 ====="
           grep -nE 'error:|No such file|No rule to make|undefined reference|Error [0-9]+' "$HOME/probe.log" | tail -60 || true
