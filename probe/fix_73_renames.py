@@ -1217,6 +1217,11 @@ RULES = [
      "\treturn 0;\n"
      "}\n",
      "drivers/misc/mediatek/lpm/platform/lpm_trace.c"),
+
+    # ---- #116: 7.3 ACK 已自带 mtk-eint 实现，厂商那份改名避重复符号 ----
+    ("mtk-eint-rename", (".c", ".h"),
+     r"\bmtk_eint_(do_init|do_resume|do_suspend|find_irq|set_debounce)\b",
+     r"mtkv_eint_\1", ""),
 ]
 def main():
     total = {name: 0 for name, *_ in RULES}
