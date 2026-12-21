@@ -975,6 +975,9 @@ jobs:
           printf '#include <linux/gpio.h>\n#include <linux/of_gpio.h>\n' > "$CINC/asm-generic/gpio.h"
           # dma-buf heaps 里 mtk_sec_heap.c 用 <page_pool.h> 这种顶层名，转发到 7.3 的真身。
           printf '#include <net/page_pool.h>\n' > "$CINC/page_pool.h"
+          # apusys power 2.5 / ufs-mediatek-dbg 里 #include "governor.h" 的头在厂商树里根本不存在，
+          # 这几个文件只用到 cpufreq governor 的公共类型，先给一份转发垫片，看下一轮还缺什么符号。
+          printf '#pragma once\n#include <linux/cpufreq.h>\n' > "$CINC/governor.h"
           # ARCH_NR_GPIOS 在 7.3 删了；厂商 pinctrl debug 只是拿它当数组上界。
           printf '#ifndef ARCH_NR_GPIOS\n#define ARCH_NR_GPIOS 512\n#endif\n' >> "$CINC/asm-generic/gpio.h"
           for h in creds binder audio_usboffload; do
