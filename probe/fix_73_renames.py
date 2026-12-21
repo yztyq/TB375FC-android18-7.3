@@ -1164,6 +1164,13 @@ RULES = [
      r"\bCLK_TOP_UNIVPLL_D6_D4\b", r"CLK_TOP_UNIVPLL_D6_D4_ADSP", "adsp_clk_audio"),
     ("pmsr-hrtimer-time", (".c",),
      r"timer->base->get_time\(\)", r"hrtimer_cb_get_time(timer)", "pmsr"),
+
+    # ---- #104: 7.3 的 component->dapm 是裸指针；session 的 ruid 是 uid_t ----
+    ("afe-dapm-arrow", (".c",),
+     r"component->dapm->card", r"component->card", "mtk-afe-platform-driver"),
+    ("session-ruid-uidtype", (".c",),
+     r"mcp_id->uid\.ruid = task_uid\(task\);",
+     r"mcp_id->uid.ruid = __kuid_val(task_uid(task));", "MobiCoreDriver"),
 ]
 def main():
     total = {name: 0 for name, *_ in RULES}
