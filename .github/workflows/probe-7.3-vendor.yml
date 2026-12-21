@@ -623,11 +623,13 @@ jobs:
           grep -E '^CONFIG_(MODULE_SIG|SYSTEM_TRUSTED)' .config || true
           mkdir -p "$HOME/out_k"
           mv -f .config "$HOME/out_k/.config"
-          # 7.3 的 TRACE_EVENT 静态调用名从 __SCT__ 改成 __SCK__；厂商那份 UFS trace
-          # 头在 ACK 树里（不在 overlay 覆盖范围），只能在这里就近改。
-          sed -i 's/__SCT__tp_func_ufs_mtk_clk_scale/__SCK__tp_func_ufs_mtk_clk_scale/g' \
-            drivers/ufs/host/ufs-mediatek-trace.h 2>/dev/null || true
-          grep -c '__SCK__tp_func_ufs_mtk_clk_scale' drivers/ufs/host/ufs-mediatek-trace.h || true
+          # 厂商 ufs-mediatek-trace.h 与 ACK 树 drivers/ufs/host 下同名头共用同一个 include guard，
+          # define_trace.h 的 include 是 <> 形式，-iquote 拦不住，永远先命中 ACK 那份，
+          # 同一 TU 里 TRACE_EVENT(ufs_mtk_clk_scale) 定义两遍 -> __SCT__/__SCK__ 错配。
+          # ACK 的 drivers/ufs/host/ufs-mediatek.c 在本配置里根本不参与编译（grep CC 为 0），
+          # 所以直接把 ACK 那份换厂商头，define_trace 再读时就是同一份内容。
+          cp -f "../$KDM/drivers/ufs/ufs-mediatek-trace.h" drivers/ufs/host/ufs-mediatek-trace.h
+          echo "ufs trace header replaced, TRACE_EVENT 数: $(grep -c 'TRACE_EVENT' drivers/ufs/host/ufs-mediatek-trace.h)"
           # mdp_event_common.h 在 CI 侧的行号和 vendor master 对不上（198-203 行），
           # 把实际内容落进日志，便于下一轮定位 expected identifier。
           { echo "=== mdp_event_common.h (CI 实际内容 170-215) ==="; \
