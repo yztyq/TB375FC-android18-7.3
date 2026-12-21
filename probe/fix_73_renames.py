@@ -1175,6 +1175,24 @@ RULES = [
     ("session-ruid-uidtype", (".c",),
      r"mcp_id->uid\.ruid = task_uid\(task\);",
      r"mcp_id->uid.ruid = __kuid_val(task_uid(task));", "MobiCoreDriver"),
+
+    # ---- #109：DEFINE_SEMAPHORE 在 6.4+ 必须两参，单参形态下变量根本不定义（sec_osal.c 31 条）----
+    ("DEFINE_SEMAPHORE 补 count", [".c", ".h"],
+     r"DEFINE_SEMAPHORE\(\s*([A-Za-z_][A-Za-z_0-9]*)\s*\)",
+     r"DEFINE_SEMAPHORE(\1, 1)", ""),
+    # ---- #109：7.3 删掉 task_struct->thread_group，线程改挂 signal->thread_head / thread_node（xgf.c + fbt_cpu.c 共 56 条）----
+    ("thread_group 列表迁移", [".c", ".h"],
+     r"&\s*([A-Za-z_][A-Za-z_0-9]*(?:->[A-Za-z_0-9]+)*)->thread_group,\s*thread_group",
+     r"&\1->signal->thread_head, thread_node", ""),
+    # ---- #109：厂商 mtk_vcu_queue 没有 max_num_buffers，容量就是 bufs[] 的 CODEC_MAX_BUFFER（16 条）----
+    ("vcu 队列容量", [".c", ".h"],
+     r"[A-Za-z_][A-Za-z_0-9]*->max_num_buffers",
+     r"CODEC_MAX_BUFFER", ""),
+    # ---- #109：7.3 删了 drivers/iommu/iommu-sva.h，厂商 arm-smmu-v3.c 一个 sva 符号都没用 ----
+    ("arm-smmu-v3 去掉 iommu-sva.h", [".c"],
+     r'#include "\.\./\.\./iommu-sva\.h"',
+     r"/* 7.3 removed drivers/iommu/iommu-sva.h, no sva symbol used here */",
+     "drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.c"),
 ]
 def main():
     total = {name: 0 for name, *_ in RULES}
