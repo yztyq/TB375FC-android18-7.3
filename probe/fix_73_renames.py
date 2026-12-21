@@ -1187,16 +1187,15 @@ RULES = [
     # ---- #109：厂商 mtk_vcu_queue 没有 max_num_buffers，容量就是 bufs[] 的 CODEC_MAX_BUFFER（16 条）----
     ("vcu 队列容量字段", [".c", ".h"],
      r"->max_num_buffers",
-     r"->num_buffers", ""),
+     r"->num_buffers", "drivers/media/platform/mtk-vcu/"),
     # ---- #109：7.3 删了 drivers/iommu/iommu-sva.h，厂商 arm-smmu-v3.c 一个 sva 符号都没用 ----
     ("arm-smmu-v3 去掉 iommu-sva.h", [".c"],
      r'#include "\.\./\.\./iommu-sva\.h"',
      r"/* 7.3 removed drivers/iommu/iommu-sva.h, no sva symbol used here */",
      "drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.c"),
-    # ---- #111：7.3 把 android_oem_data1 统一成 android_vendor_data1（task_turbo 等）----
-    ("android_oem_data1 改名", [".c", ".h"],
-     r"->android_oem_data1",
-     r"->android_vendor_data1", ""),
+    # ---- #112：7.3 的 struct dma_buf_ops 删掉 cache_sgt_mapping 字段 ----
+    ("dma_buf_ops 去 cache_sgt_mapping", [".c", ".h"],
+     r"\n\s*\.cache_sgt_mapping\s*=\s*[^,\n]+,", "", ""),
 ]
 def main():
     total = {name: 0 for name, *_ in RULES}
