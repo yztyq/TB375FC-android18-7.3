@@ -604,7 +604,7 @@ jobs:
           # 具体型号/调试类子驱动。这几项在 7.3 上结构变动最大、对开机非必需。
           # 注：SCHED_GROUP_AWARE 不能关——厂商头里 struct gas_margin_thr 的定义
           # 就挂在这个配置项下，关掉只留前向声明，sched_main.c 立刻 6 条 incomplete。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n' > "$HOME/mgk_builtin.frag"
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_SCSI_UFS_MEDIATEK_DBG is not set\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
@@ -977,10 +977,12 @@ jobs:
           printf '#include <net/page_pool.h>\n' > "$CINC/page_pool.h"
           # apusys power 2.5 / ufs-mediatek-dbg 里 #include "governor.h" 的头在厂商树里根本不存在，
           # 这几个文件只用到 cpufreq governor 的公共类型，先给一份转发垫片，看下一轮还缺什么符号。
-          printf '#pragma once\n#include <linux/cpufreq.h>\n' > "$CINC/governor.h"
+          # 7.3 把 struct devfreq_governor 和 DEVFREQ_GOV_* 放进了 <linux/devfreq-governor.h>，
+          # 厂商 drivers/devfreq/governor.h 这一层私头已经删了。
+          printf '#pragma once\n#include <linux/devfreq.h>\n#include <linux/devfreq-governor.h>\n#include <linux/cpufreq.h>\n' > "$CINC/governor.h"
           # ARCH_NR_GPIOS 在 7.3 删了；厂商 pinctrl debug 只是拿它当数组上界。
           printf '#ifndef ARCH_NR_GPIOS\n#define ARCH_NR_GPIOS 512\n#endif\n' >> "$CINC/asm-generic/gpio.h"
-          for h in creds binder audio_usboffload; do
+          for h in creds binder audio_usboffload module; do
             printf '#pragma once\n#include <linux/types.h>\n' > "$CINC/trace/hooks/$h.h"
           done
           # 厂商 ufs-mediatek-trace.h 和 ACK 树 drivers/ufs/host 下同名头共用同一个 include guard，
