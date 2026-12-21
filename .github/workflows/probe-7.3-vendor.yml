@@ -604,7 +604,17 @@ jobs:
           # 具体型号/调试类子驱动。这几项在 7.3 上结构变动最大、对开机非必需。
           # 注：SCHED_GROUP_AWARE 不能关——厂商头里 struct gas_margin_thr 的定义
           # 就挂在这个配置项下，关掉只留前向声明，sched_main.c 立刻 6 条 incomplete。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n' > "$HOME/mgk_builtin.frag"
+          # #118 新增：构建前沿推进到此前从未编到的目录后，暴露出三类问题，
+          # 其中两类靠「关模块」收掉（与 xaga 的取舍一致：保留框架、关具体实现）。
+          #  a) MTK_MKP / MTK_TASK_TURBO 是 vendor hook 探针模块（性能/安全监控），
+          #     共依赖 trace/hooks/{vendor_hooks,binder,creds,sched,futex,...}.h 十余个
+          #     6.1 专有 hook 头，7.3 已无这些文件，且对开机无意义 —— 关。
+          #  b) DEVICE_MODULES_ARM_SMMU_V3 是 6.1 厂商版 arm-smmu-v3（含 mtk-smmu-v3 胶水），
+          #     面向 6.1 的 IOMMU 老 API（struct iommu_fault.event / IOMMU_FAULT_REASON_* /
+          #     iommu_ops.pgsize_bitmap / IOMMU_DEV_FEAT_*），在 7.3 上单文件 21 条 error。
+          #     显示/存储走的是另一套 mtk_iommu（CONFIG_MTK_IOMMU，内置），
+          #     所以先摘掉这份模块、保开机链路，等 DTS 阶段再决定要不要按 7.3 API 移植。
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_MKP is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_PMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_LMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_MPAM_MON is not set\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
@@ -741,6 +751,17 @@ jobs:
           VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/aee"
           VINC="$VINC -I$KDM_ABS/drivers/gpu/drm/mediatek/mediatek_v2"
           VINC="$VINC -I$KDM_ABS/drivers/dma-buf/heaps"
+          # #118：此前没编到的目录暴露出来的头文件搜索缺口，逐个补 -I（都已核对真实路径）：
+          #  mailbox/cmdq-sec.h        -> drivers/misc/mediatek/cmdq/mailbox/
+          #  mach/mtk_pwm_prv.h        -> drivers/misc/mediatek/pwm/pwm_v2/include/
+          #  include/mcupm_ipi_id.h    -> drivers/misc/mediatek/mcupm/include/
+          #  include/gpueb_ipi.h       -> drivers/gpu/mediatek/gpueb/include/
+          #  public/trusted_mem_api.h  -> drivers/misc/mediatek/trusted_mem/
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/cmdq"
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/pwm/pwm_v2/include"
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/mcupm/include"
+          VINC="$VINC -I$KDM_ABS/drivers/gpu/mediatek/gpueb/include"
+          VINC="$VINC -I$KDM_ABS/drivers/misc/mediatek/trusted_mem"
           src=""
           for a in "$@"; do
             case "$a" in
@@ -966,6 +987,22 @@ jobs:
           # 只有让 compat_inc 排在 kbuild -I 前面，厂商 TU 才整个换到 6.1 版。
           mkdir -p "$CINC/linux"
           cp "$GITHUB_WORKSPACE/probe/shim/compat_min_heap_61.h" "$CINC/linux/min_heap.h"
+          # #118：7.3 早已删除 <asm-generic/gpio.h>（6.4 起并入 linux/gpio/driver.h），
+          # 厂商 imgsensor 的 camera_hw/gpio/gpio.h 还在包含它。给一个转发垫片。
+          mkdir -p "$CINC/asm-generic"
+          printf '#include <linux/gpio/driver.h>\n' > "$CINC/asm-generic/gpio.h"
+          # #118：厂商 apusys power/2.5/governor/*.c 里 #include "governor.h"，
+          # 但那棵树里同名头文件已经改名为 inc/apu_gov.h（governor.h 整份缺失）。
+          # 用 overlay 补一个转发头，保持原文件名可用，不动任何代码。
+          mkdir -p "../$KDM/drivers/misc/mediatek/apusys/power/2.5/governor"
+          printf '#ifndef __APU_GOVERNOR_FWD_H\n#define __APU_GOVERNOR_FWD_H\n#include "apu_gov.h"\n#endif\n' \
+            > "../$KDM/drivers/misc/mediatek/apusys/power/2.5/governor/governor.h"
+          # #118：7.3 没有 trace/hooks/audio_usboffload.h（MTK 6.1 私有 hook 头），
+          # 但 usb_xhci 的 xhci-mtk.c / quirks.c 只是 include 了它、一条 hook 都没调用，
+          # 属于空引用 —— 直接删掉该 include 行，零功能损失。
+          grep -rl 'trace/hooks/audio_usboffload\.h' "$KDM" 2>/dev/null \
+            | xargs -r sed -i '/trace\/hooks\/audio_usboffload\.h/d' || true
+          echo "audio_usboffload 残留: $(grep -rl 'trace/hooks/audio_usboffload\.h' "$KDM" 2>/dev/null | wc -l)"
           KCFLAGS="-I$CINC $KCFLAGS"
           echo "compat_inc: $(find "$CINC" -type f | wc -l) 个垫片"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
