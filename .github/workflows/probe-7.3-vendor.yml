@@ -623,6 +623,16 @@ jobs:
           grep -E '^CONFIG_(MODULE_SIG|SYSTEM_TRUSTED)' .config || true
           mkdir -p "$HOME/out_k"
           mv -f .config "$HOME/out_k/.config"
+          # 7.3 的 TRACE_EVENT 静态调用名从 __SCT__ 改成 __SCK__；厂商那份 UFS trace
+          # 头在 ACK 树里（不在 overlay 覆盖范围），只能在这里就近改。
+          sed -i 's/__SCT__tp_func_ufs_mtk_clk_scale/__SCK__tp_func_ufs_mtk_clk_scale/g' \
+            drivers/ufs/host/ufs-mediatek-trace.h 2>/dev/null || true
+          grep -c '__SCK__tp_func_ufs_mtk_clk_scale' drivers/ufs/host/ufs-mediatek-trace.h || true
+          # mdp_event_common.h 在 CI 侧的行号和 vendor master 对不上（198-203 行），
+          # 把实际内容落进日志，便于下一轮定位 expected identifier。
+          { echo "=== mdp_event_common.h (CI 实际内容 170-215) ==="; \
+            sed -n '170,215p' "../$KDM/drivers/misc/mediatek/mdp/mdp_event_common.h"; } >> "$HOME/mdp_dump.txt" 2>&1 || true
+          wc -l "../$KDM/drivers/misc/mediatek/mdp/mdp_event_common.h" || true
           cd "$HOME/k73"
 
           echo "--- 工具链探测 ---"
@@ -1002,6 +1012,7 @@ jobs:
           cp -v "$HOME/merge.log" "$OUT/" || true
           cp -v "$GITHUB_WORKSPACE/probe-census.txt" "$OUT/" || true
           cp -v "$HOME/structs73.txt" "$OUT/" || true
+          cp -v "$HOME/mdp_dump.txt" "$OUT/" || true
           {
             echo "manifest=${{ inputs.manifest_branch }}"
             head -4 "$HOME/k73/common/Makefile" 2>/dev/null
