@@ -1011,6 +1011,10 @@ jobs:
           grep -c "register_trace_android_vh" "$HOME/vprelude.h" || true
           # 诊断：governor.h 到底在不在厂商树里（apusys power + ufs-dbg 都缺它）
           find "$KDM" -name "governor.h" 2>/dev/null | head -5 || true
+          # #114 链接期：ACK 7.3 自己的 drivers/pinctrl/mediatek/mtk-eint.c 和厂商那份同时进 vmlinux.a，
+          # 5 个 mtk_eint_* 符号重复定义。厂商这份才是本机的驱动，把 ACK 的从 Makefile 里注掉。
+          sed -i 's|^\(.*mtk-eint\.o.*\)$|# \1|' common/drivers/pinctrl/mediatek/Makefile
+          grep -n "mtk-eint" common/drivers/pinctrl/mediatek/Makefile || true
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
             KCFLAGS="$KCFLAGS" -j"$(nproc)" -O -k Image modules \
             > "$HOME/probe.log" 2>&1 || echo "make failed (expected during probe)"
