@@ -980,6 +980,11 @@ jobs:
           # 否则厂商 Kconfig 一条都不 source，厂商符号全被丢掉、一个文件都不编。
           export KCONFIG_EXT_PREFIX="../$KDM/"
           echo "KCONFIG_EXT_PREFIX=$KCONFIG_EXT_PREFIX"
+          # 厂商 Makefile 到处 include $(DEVICE_MODULES_PATH)/drivers/...，这个变量平时由 Kleaf 导出；
+          # 纯 kbuild 下它是空的，路径退化成 "/drivers/misc/mediatek/trusted_mem/Makefile.configs"，
+          # 于是 trusted_mem / gud / masp / lpm / fpsgo 全报 No rule to make target（#107 的 26 条）。
+          export DEVICE_MODULES_PATH="$(realpath "$KDM")"
+          echo "DEVICE_MODULES_PATH=$DEVICE_MODULES_PATH"
           ls "$KDM/Kconfig.ext" || true
 
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
