@@ -966,6 +966,11 @@ jobs:
           # 只有让 compat_inc 排在 kbuild -I 前面，厂商 TU 才整个换到 6.1 版。
           mkdir -p "$CINC/linux"
           cp "$GITHUB_WORKSPACE/probe/shim/compat_min_heap_61.h" "$CINC/linux/min_heap.h"
+          # 厂商 ufs-mediatek-trace.h 和 ACK 树 drivers/ufs/host 下同名头共用同一个 include guard，
+          # define_trace.h 里的 include 走 TRACE_INCLUDE_PATH="."，会先在 -I 里命中 ACK 那份，
+          # 于是同一 TU 里 TRACE_EVENT 被定义两遍，__SCK__/__SCT__ 撞成 undeclared（#105 那 1 条）。
+          # -iquote 的搜索顺序在 -I 之前，且 define_trace 用的是引号形式 include，能稳定命回厂商自己那份。
+          KCFLAGS="-iquote \"$KDM/drivers/ufs\" $KCFLAGS"
           KCFLAGS="-I$CINC $KCFLAGS"
           echo "compat_inc: $(find "$CINC" -type f | wc -l) 个垫片"
           # 7.3 的 common/Kconfig 末尾有 `source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"`，
