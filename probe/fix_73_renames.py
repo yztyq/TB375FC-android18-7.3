@@ -628,7 +628,7 @@ RULES = [
      'component->dapm,', "mtk-afe-platform-driver.c"),
     ("7.3 afe dapm 变指针(成员访问)", (".c", ".h"),
      'component->dapm.card',
-     'component->dapm->card', "mtk-afe-platform-driver.c"),
+     'component->card', "mtk-afe-platform-driver.c"),
     ("7.3 paris 删 PIN_CONFIG_OUTPUT 分支(direct)", (".c", ".h"),
      '\tcase PIN_CONFIG_OUTPUT:\n\t\terr = mtk_hw_set_value(hw, desc, PINCTRL_PIN_REG_DO,\n\t\t\t\t       arg);\n\t\tif (err)\n\t\t\tbreak;\n\n\t\terr = mtk_hw_set_value(hw, desc, PINCTRL_PIN_REG_DIR,\n\t\t\t\t       MTK_OUTPUT);\n\t\tbreak;',
      '', "pinctrl-paris.c"),
@@ -1167,7 +1167,7 @@ RULES = [
 
     # ---- #104: 7.3 的 component->dapm 是裸指针；session 的 ruid 是 uid_t ----
     ("afe-dapm-arrow", (".c",),
-     r"component->dapm->card", r"component->card", "mtk-afe-platform-driver"),
+     r"component->dapm(?:\\.|->)card", r"component->card", "mtk-afe-platform-driver"),
     ("session-ruid-uidtype", (".c",),
      r"mcp_id->uid\.ruid = task_uid\(task\);",
      r"mcp_id->uid.ruid = __kuid_val(task_uid(task));", "MobiCoreDriver"),
@@ -1221,4 +1221,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
