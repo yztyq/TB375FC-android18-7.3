@@ -169,6 +169,10 @@ RULES = [
      "#undef CMDQ_SYNC_TOKEN_GPR_SET_2\n"
      "#undef CMDQ_SYNC_TOKEN_GPR_SET_3\n"
      "#undef CMDQ_SYNC_TOKEN_GPR_SET_4\n"
+     "#undef CMDQ_SYNC_RESOURCE_WROT0\n"
+     "#undef CMDQ_SYNC_RESOURCE_WROT1\n"
+     "#undef CMDQ_SYNC_TOKEN_MAX\n"
+     "#undef CMDQ_SYNC_TOKEN_INVALID\n"
      r"\1CMDQ_SYNC_TOKEN_VENC_INPUT_READY = 645,", "mdp_event_common.h"),
 
     # ---------------- #58：sched 厂商增强层 <> 7.3 核心结构 ----------------
