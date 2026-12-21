@@ -1196,6 +1196,27 @@ RULES = [
     # ---- #112：7.3 的 struct dma_buf_ops 删掉 cache_sgt_mapping 字段 ----
     ("dma_buf_ops 去 cache_sgt_mapping", [".c", ".h"],
      r"\n\s*\.cache_sgt_mapping\s*=\s*[^,\n]+,", "", ""),
+    # ---- #114：lpm_trace.c 拿到的是错的那份 lpm_plat_common.h（struct/enum 都没定义），
+    # 用它自己的函数体重写成一层本地兼容结构，不动头文件签名 ----
+    ("lpm_trace 本地兼容结构", [".c"],
+     r"int lpm_trace_instance_get\(int type, struct LPM_PLAT_TRACE \*ins\)\n\{\n[\s\S]*?\n\}\n",
+     "struct lpm_compat_ins {\n"
+     "\tsize_t (*read)(unsigned long offset, void *buf, size_t sz);\n"
+     "\tsize_t (*write)(unsigned long offset, const void *buf, size_t sz);\n"
+     "};\n\n"
+     "int lpm_trace_instance_get(int type, struct LPM_PLAT_TRACE *ins)\n"
+     "{\n"
+     "\tstruct lpm_compat_ins *ci = (struct lpm_compat_ins *)ins;\n\n"
+     "\tif (!ins)\n"
+     "\t\treturn -EINVAL;\n\n"
+     "\tif (type == 0) {\n"
+     "\t\tci->read = lpm_trace_sysram_read;\n"
+     "\t\tci->write = lpm_trace_sysram_wrtie;\n"
+     "\t} else\n"
+     "\t\treturn -EINVAL;\n\n"
+     "\treturn 0;\n"
+     "}\n",
+     "drivers/misc/mediatek/lpm/platform/lpm_trace.c"),
 ]
 def main():
     total = {name: 0 for name, *_ in RULES}
