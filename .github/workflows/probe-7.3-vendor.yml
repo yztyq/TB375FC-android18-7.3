@@ -998,34 +998,7 @@ jobs:
           # #109：7.3-lts 的 vendor hook 头里已经没有下面这批 hook（creds/binder/audio_usboffload
           # 三个头整个被删，rwsem/cgroup/syscall_check 里对应的 tracepoint 也没了），
           # 厂商 task_turbo / mkp_demo / usb_xhci 还在注册它们，这里给空实现，功能降级但能编能跑。
-          cat >> "$HOME/vprelude.h" <<'HOOKEOF'
-#define register_trace_android_vh_binder_transaction_init(fn, data) (0)
-#define unregister_trace_android_vh_binder_transaction_init(fn, data) (0)
-#define register_trace_android_vh_binder_set_priority(fn, data) (0)
-#define unregister_trace_android_vh_binder_set_priority(fn, data) (0)
-#define register_trace_android_vh_binder_restore_priority(fn, data) (0)
-#define unregister_trace_android_vh_binder_restore_priority(fn, data) (0)
-#define register_trace_android_vh_audio_usb_offload_connect(fn, data) (0)
-#define unregister_trace_android_vh_audio_usb_offload_connect(fn, data) (0)
-#define register_trace_android_vh_alter_rwsem_list_add(fn, data) (0)
-#define unregister_trace_android_vh_alter_rwsem_list_add(fn, data) (0)
-#define register_trace_android_vh_rwsem_init(fn, data) (0)
-#define unregister_trace_android_vh_rwsem_init(fn, data) (0)
-#define register_trace_android_vh_rwsem_wake(fn, data) (0)
-#define unregister_trace_android_vh_rwsem_wake(fn, data) (0)
-#define register_trace_android_vh_rwsem_write_finished(fn, data) (0)
-#define unregister_trace_android_vh_rwsem_write_finished(fn, data) (0)
-#define register_trace_android_vh_cgroup_set_task(fn, data) (0)
-#define unregister_trace_android_vh_cgroup_set_task(fn, data) (0)
-#define register_trace_android_vh_check_bpf_syscall(fn, data) (0)
-#define unregister_trace_android_vh_check_bpf_syscall(fn, data) (0)
-#define register_trace_android_vh_check_file_open(fn, data) (0)
-#define unregister_trace_android_vh_check_file_open(fn, data) (0)
-#define register_trace_android_vh_check_mmap_file(fn, data) (0)
-#define unregister_trace_android_vh_check_mmap_file(fn, data) (0)
-#define register_trace_android_vh_syscall_prctl_finished(fn, data) (0)
-#define unregister_trace_android_vh_syscall_prctl_finished(fn, data) (0)
-HOOKEOF
+          printf '%s\n' '#define register_trace_android_vh_binder_transaction_init(fn, data) (0)' '#define unregister_trace_android_vh_binder_transaction_init(fn, data) (0)' '#define register_trace_android_vh_binder_set_priority(fn, data) (0)' '#define unregister_trace_android_vh_binder_set_priority(fn, data) (0)' '#define register_trace_android_vh_binder_restore_priority(fn, data) (0)' '#define unregister_trace_android_vh_binder_restore_priority(fn, data) (0)' '#define register_trace_android_vh_audio_usb_offload_connect(fn, data) (0)' '#define unregister_trace_android_vh_audio_usb_offload_connect(fn, data) (0)' '#define register_trace_android_vh_alter_rwsem_list_add(fn, data) (0)' '#define unregister_trace_android_vh_alter_rwsem_list_add(fn, data) (0)' '#define register_trace_android_vh_rwsem_init(fn, data) (0)' '#define unregister_trace_android_vh_rwsem_init(fn, data) (0)' '#define register_trace_android_vh_rwsem_wake(fn, data) (0)' '#define unregister_trace_android_vh_rwsem_wake(fn, data) (0)' '#define register_trace_android_vh_rwsem_write_finished(fn, data) (0)' '#define unregister_trace_android_vh_rwsem_write_finished(fn, data) (0)' '#define register_trace_android_vh_cgroup_set_task(fn, data) (0)' '#define unregister_trace_android_vh_cgroup_set_task(fn, data) (0)' '#define register_trace_android_vh_check_bpf_syscall(fn, data) (0)' '#define unregister_trace_android_vh_check_bpf_syscall(fn, data) (0)' '#define register_trace_android_vh_check_file_open(fn, data) (0)' '#define unregister_trace_android_vh_check_file_open(fn, data) (0)' '#define register_trace_android_vh_check_mmap_file(fn, data) (0)' '#define unregister_trace_android_vh_check_mmap_file(fn, data) (0)' '#define register_trace_android_vh_syscall_prctl_finished(fn, data) (0)' '#define unregister_trace_android_vh_syscall_prctl_finished(fn, data) (0)' >> "$HOME/vprelude.h"
           grep -c "register_trace_android_vh" "$HOME/vprelude.h" || true
           # 诊断：governor.h 到底在不在厂商树里（apusys power + ufs-dbg 都缺它）
           find "$KDM" -name "governor.h" 2>/dev/null | head -5 || true
