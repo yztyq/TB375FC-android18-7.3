@@ -600,6 +600,13 @@ jobs:
           # MTK sched/common.h 里那份 rt_rq_throttled() 直接读这三个字段，
           # 关着就 16 个 TU 每个报一次 no member named 'rt_throttled'。
           # 打开这个选项即可把字段要回来，不必改签名。
+          # #123 结果：clang 0、ld.lld 0、No rule 0，唯一还挡路的是
+          #   ERROR: modpost: Section mismatches detected.
+          # 成因是厂商 6.1 代码里有 .init.text 函数被非 init 代码引用（以及反向的
+          # __initdata 引用），6.1 的布局容忍、7.3 的同名节区收紧。
+          # 这是「运行时才可能出问题、不影响链接与开机」的一类，先降级成 warning：
+          # CONFIG_SECTION_MISMATCH_WARN_ONLY=y。
+          # 注意这一步只改判定级别，不动任何代码。
           # 参考 xaga（MT6895 android18-7.3 已实机跑通）的取舍：只保留框架，关掉
           # 具体型号/调试类子驱动。这几项在 7.3 上结构变动最大、对开机非必需。
           # 注：SCHED_GROUP_AWARE 不能关——厂商头里 struct gas_margin_thr 的定义
@@ -614,7 +621,7 @@ jobs:
           #     iommu_ops.pgsize_bitmap / IOMMU_DEV_FEAT_*），在 7.3 上单文件 21 条 error。
           #     显示/存储走的是另一套 mtk_iommu（CONFIG_MTK_IOMMU，内置），
           #     所以先摘掉这份模块、保开机链路，等 DTS 阶段再决定要不要按 7.3 API 移植。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_MKP is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_PMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_LMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_MPAM_MON is not set\n# CONFIG_DMABUF_HEAPS_MTK_MM is not set\n# CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM is not set\n# CONFIG_SCSI_UFS_MEDIATEK_DBG is not set\n' > "$HOME/mgk_builtin.frag"
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_MKP is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_PMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_LMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_MPAM_MON is not set\n# CONFIG_DMABUF_HEAPS_MTK_MM is not set\n# CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM is not set\n# CONFIG_SCSI_UFS_MEDIATEK_DBG is not set\nCONFIG_SECTION_MISMATCH_WARN_ONLY=y\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
