@@ -1059,7 +1059,15 @@ jobs:
           #   1) 让 vmlinux 链接 + Image 真正产出，验证链接层完全没问题；
           #   2) 让被 "suppressed ... too many" 压掉的 141 条 warning 全量打出来，
           #      拿到完整的未解析符号清单，再逐条做真实修复。
+          # #122 结果：clang error 归零，但冒出 25 条 "No rule to make target"。
+          # 那些路径长这样：'/drivers/tee/gud/Makefile.include'、
+          # '/drivers/misc/mediatek/lpm/modules//debug/v1/cpc/Makefile'，
+          # 开头的空斜杠说明拼接时 $(DEVICE_MODULES_PATH) 是空的。
+          # 原因：Makefile.ext 里这个变量只在顶层作用域有效，没有 export，
+          # 递归到子目录（make[N]，N≥6）就丢了。Kleaf 是靠环境变量传的，纯 kbuild 不会。
+          # 在命令行上赋值 —— make 的命令行变量对所有层级的 sub-make 都可见。
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
+            DEVICE_MODULES_PATH="$HOME/k73/$KDM" \
             KCFLAGS="$KCFLAGS" KBUILD_MODPOST_WARN=1 -j"$(nproc)" -O -k Image modules \
             > "$HOME/probe.log" 2>&1 || echo "make failed (expected during probe)"
           echo "===== 关键失败行 ====="
