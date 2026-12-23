@@ -1158,7 +1158,10 @@ jobs:
           awk -F'\t' '{c[$1]++} END{for(s in c) printf "%6d  %s\n", c[s], s}' \
             "$HOME/unresolved.txt" | sort -rn > "$HOME/unresolved-by-sym.txt"
           wc -l < "$HOME/unresolved-by-sym.txt" | xargs echo "distinct unresolved symbols:"
-          head -40 "$HOME/unresolved-by-sym.txt"
+          echo "===== unresolved by symbol (full) ====="
+          cat "$HOME/unresolved-by-sym.txt"
+          echo "===== unresolved refs (symbol -> module, full) ====="
+          cat "$HOME/unresolved.txt"
 
           # 打包内核产物（Image + 全部 .ko，ACK 与厂商两处都收），供本地拼 boot.img
           mkdir -p "$HOME/art"
