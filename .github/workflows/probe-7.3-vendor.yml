@@ -1123,6 +1123,39 @@ jobs:
           python3 "$GITHUB_WORKSPACE/probe/census.py" "$HOME/probe.log" > "$GITHUB_WORKSPACE/probe-census.txt" 2>&1 || true
           head -80 "$GITHUB_WORKSPACE/probe-census.txt" || true
 
+      - name: 6b 未解析符号全量清单 + 内核产物打包
+        if: always()
+        continue-on-error: true
+        run: |
+          OUTK="$HOME/out_k"
+          # modpost 的 "suppressed N unresolved symbol warnings" 不给清单，
+          # 这里自己算：导出符号全集（Module.symvers + vmlinux 全局符号） vs 每个 .ko 的 UND 符号
+          {
+            awk -F'\t' 'NF>=2 {print $2}' "$OUTK/Module.symvers" 2>/dev/null
+            nm -g --defined-only "$OUTK/vmlinux" 2>/dev/null | awk '{print $3}'
+            llvm-nm -g --defined-only "$OUTK/vmlinux" 2>/dev/null | awk '{print $3}'
+          } | sed 's/@.*//' | sed '/^$/d' | sort -u > "$HOME/ksym.txt"
+          echo "ksym total: $(wc -l < "$HOME/ksym.txt")"
+          for ko in $(find "$OUTK" -name '*.ko'); do
+            readelf -sW "$ko" 2>/dev/null | awk -v k="$ko" '$7=="UND" && $8!="" {print $8"\t"k}'
+          done | sed 's/@[^	]*	/	/' | sort -u > "$HOME/und_all.txt"
+          echo "und refs: $(wc -l < "$HOME/und_all.txt")"
+          awk -F'\t' 'NR==FNR{a[$1]=1;next} !($1 in a){print $1"\t"$2}' \
+            "$HOME/ksym.txt" "$HOME/und_all.txt" > "$HOME/unresolved.txt" || true
+          echo "unresolved refs: $(wc -l < "$HOME/unresolved.txt")"
+          awk -F'\t' '{c[$1]++; m[$1]=m[$1]" "$2} END{for(s in c) printf "%6d  %s\n", c[s], s}' \
+            "$HOME/unresolved.txt" | sort -rn > "$HOME/unresolved-by-sym.txt" || true
+          echo "distinct unresolved symbols: $(wc -l < "$HOME/unresolved-by-sym.txt")"
+          head -40 "$HOME/unresolved-by-sym.txt" || true
+
+          # 打包内核产物（Image + 933 个 .ko），供本地拼 boot.img
+          ls -l "$OUTK/arch/arm64/boot/Image" || true
+          tar -C "$OUTK" -czf "$HOME/kernel_artifacts.tar.gz" arch/arm64/boot/Image 2>/dev/null || true
+          if [ -d "$OUTK" ]; then
+            ( cd "$OUTK" && find . -name '*.ko' -print0 | tar --null -czf "$HOME/kernel_modules.tar.gz" -T - ) 2>/dev/null || true
+          fi
+          ls -lh "$HOME"/*.tar.gz || true
+
       - name: 7 收集
         if: always()
         continue-on-error: true
@@ -1138,6 +1171,10 @@ jobs:
           cp -v "$GITHUB_WORKSPACE/probe-census.txt" "$OUT/" || true
           cp -v "$HOME/structs73.txt" "$OUT/" || true
           cp -v "$HOME/mdp_dump.txt" "$OUT/" || true
+          cp -v "$HOME/unresolved.txt" "$OUT/" || true
+          cp -v "$HOME/unresolved-by-sym.txt" "$OUT/" || true
+          cp -v "$HOME/kernel_artifacts.tar.gz" "$OUT/" || true
+          cp -v "$HOME/kernel_modules.tar.gz" "$OUT/" || true
           {
             echo "manifest=${{ inputs.manifest_branch }}"
             head -4 "$HOME/k73/common/Makefile" 2>/dev/null
