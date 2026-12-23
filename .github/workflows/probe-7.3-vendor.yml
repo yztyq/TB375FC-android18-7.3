@@ -1115,14 +1115,12 @@ jobs:
           done
           grep -n "k73-ack-drop" common/drivers/clk/mediatek/Makefile common/drivers/pinctrl/mediatek/Makefile common/drivers/soc/mediatek/Makefile || true
 
-          # 7.3 已把 wakeup_source_add/remove 改名为 register/unregister（6.5 起），
-          # 厂商 6.1 代码里 6 处调用悬空。按新名批量替换。
-          echo "===== vendor wakeup 改名 ====="
-          n=0
-          while IFS= read -r f; do
-            sed -i -E 's/\bwakeup_source_add\(/wakeup_source_register(/g; s/\bwakeup_source_remove\(/wakeup_source_unregister(/g' "$f" && n=$((n+1))
-          done < <(grep -rlE --include='*.c' 'wakeup_source_(add|remove)\(' "$HOME/k73/$KDM" 2>/dev/null)
-          echo "  renamed in $n file(s)"
+          # #132 教训：wakeup_source_add(ws) 是 1 参数，wakeup_source_register(dev,name)
+          # 是 2 参数，盲改名直接把 mtk_drm_crtc.c / gf_spi_tee.c 改出
+          # "too few arguments" 编译错误。这轮先只把现场打出来（3 个文件），
+          # 按真实上下文做定向修改，不再全局 sed。
+          echo "===== wakeup_source_* 调用现场 ====="
+          grep -rnE --include='*.c' 'wakeup_source_(add|remove|create|register)\(' "$HOME/k73/$KDM" 2>/dev/null | head -40 || true
           cd "$HOME/k73"
 
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
