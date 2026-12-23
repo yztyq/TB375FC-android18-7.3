@@ -1131,7 +1131,8 @@ jobs:
           OUTK="$HOME/out_k"
           echo "===== 现场 ====="
           ls -l "$OUTK/vmlinux" "$OUTK/Module.symvers" "$OUTK/arch/arm64/boot/Image" 2>&1 | head -5
-          echo "ko on disk: $(find "$OUTK" -name '*.ko' | wc -l)"
+          VENDOR="$HOME/k73/common-modules"
+          echo "ko in OUTK: $(find "$OUTK" -name '*.ko' 2>/dev/null | wc -l)   ko in vendor tree: $(find "$VENDOR" -name '*.ko' 2>/dev/null | wc -l)"
           command -v readelf nm objdump || true
 
           # 导出符号全集 = Module.symvers 第 2 列（模块能用的符号必须在这里）
@@ -1140,7 +1141,9 @@ jobs:
 
           # 每个 .ko 的 UND 符号（readelf 对 ET_REL 的列：Num Value Size Type Bind Vis Ndx Name）
           : > "$HOME/und_all.txt"
-          find "$OUTK" -name '*.ko' > "$HOME/ko_list.txt"
+          # 注意：ACK 模块编在 $OUTK，厂商模块是 in-tree 编在 $HOME/k73/common-modules 下，
+          # 只扫 $OUTK 会漏掉全部厂商模块（#128 就是只收 197/933）
+          find "$OUTK" "$VENDOR" -name '*.ko' 2>/dev/null | sort > "$HOME/ko_list.txt"
           wc -l < "$HOME/ko_list.txt" | xargs echo "ko list:"
           while IFS= read -r ko; do
             readelf -sW "$ko" 2>/dev/null | awk -v k="$ko" '$4=="NOTYPE"||$4=="FUNC"||$4=="OBJECT"||$4=="WEAK"{ if ($7=="UND" && $8!="") print $8"\t"k }'
@@ -1155,12 +1158,21 @@ jobs:
           wc -l < "$HOME/unresolved-by-sym.txt" | xargs echo "distinct unresolved symbols:"
           head -40 "$HOME/unresolved-by-sym.txt"
 
-          # 打包内核产物（Image + 全部 .ko），供本地拼 boot.img
+          # 打包内核产物（Image + 全部 .ko，ACK 与厂商两处都收），供本地拼 boot.img
           mkdir -p "$HOME/art"
           cp "$OUTK/arch/arm64/boot/Image" "$HOME/art/Image" 2>/dev/null && ls -l "$HOME/art/Image"
           tar -C "$HOME/art" -czf "$HOME/kernel_artifacts.tar.gz" Image
-          tar -C "$OUTK" -czf "$HOME/kernel_modules.tar.gz" -T "$HOME/ko_list.txt"
-          echo "kmod entries: $(tar -tzf "$HOME/kernel_modules.tar.gz" | wc -l)"
+          rm -rf "$HOME/mods"; mkdir -p "$HOME/mods"
+          while IFS= read -r ko; do
+            case "$ko" in
+              "$OUTK"/*)  rel="ack/${ko#"$OUTK"/}" ;;
+              *)          rel="vendor/${ko#*/common-modules/}" ;;
+            esac
+            mkdir -p "$HOME/mods/$(dirname "$rel")"
+            cp -f "$ko" "$HOME/mods/$rel"
+          done < "$HOME/ko_list.txt"
+          tar -C "$HOME/mods" -czf "$HOME/kernel_modules.tar.gz" .
+          echo "kmod entries: $(tar -tzf "$HOME/kernel_modules.tar.gz" | grep -c '\.ko$')"
           ls -lh "$HOME"/*.tar.gz
 
       - name: 7 收集
