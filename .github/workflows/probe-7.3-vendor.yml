@@ -1127,34 +1127,41 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
+          set +e
           OUTK="$HOME/out_k"
-          # modpost 的 "suppressed N unresolved symbol warnings" 不给清单，
-          # 这里自己算：导出符号全集（Module.symvers + vmlinux 全局符号） vs 每个 .ko 的 UND 符号
-          {
-            awk -F'\t' 'NF>=2 {print $2}' "$OUTK/Module.symvers" 2>/dev/null
-            nm -g --defined-only "$OUTK/vmlinux" 2>/dev/null | awk '{print $3}'
-            llvm-nm -g --defined-only "$OUTK/vmlinux" 2>/dev/null | awk '{print $3}'
-          } | sed 's/@.*//' | sed '/^$/d' | sort -u > "$HOME/ksym.txt"
-          echo "ksym total: $(wc -l < "$HOME/ksym.txt")"
-          for ko in $(find "$OUTK" -name '*.ko'); do
-            readelf -sW "$ko" 2>/dev/null | awk -v k="$ko" '$7=="UND" && $8!="" {print $8"\t"k}'
-          done | sed 's/@[^	]*	/	/' | sort -u > "$HOME/und_all.txt"
-          echo "und refs: $(wc -l < "$HOME/und_all.txt")"
-          awk -F'\t' 'NR==FNR{a[$1]=1;next} !($1 in a){print $1"\t"$2}' \
-            "$HOME/ksym.txt" "$HOME/und_all.txt" > "$HOME/unresolved.txt" || true
-          echo "unresolved refs: $(wc -l < "$HOME/unresolved.txt")"
-          awk -F'\t' '{c[$1]++; m[$1]=m[$1]" "$2} END{for(s in c) printf "%6d  %s\n", c[s], s}' \
-            "$HOME/unresolved.txt" | sort -rn > "$HOME/unresolved-by-sym.txt" || true
-          echo "distinct unresolved symbols: $(wc -l < "$HOME/unresolved-by-sym.txt")"
-          head -40 "$HOME/unresolved-by-sym.txt" || true
+          echo "===== 现场 ====="
+          ls -l "$OUTK/vmlinux" "$OUTK/Module.symvers" "$OUTK/arch/arm64/boot/Image" 2>&1 | head -5
+          echo "ko on disk: $(find "$OUTK" -name '*.ko' | wc -l)"
+          command -v readelf nm objdump || true
 
-          # 打包内核产物（Image + 933 个 .ko），供本地拼 boot.img
-          ls -l "$OUTK/arch/arm64/boot/Image" || true
-          tar -C "$OUTK" -czf "$HOME/kernel_artifacts.tar.gz" arch/arm64/boot/Image 2>/dev/null || true
-          if [ -d "$OUTK" ]; then
-            ( cd "$OUTK" && find . -name '*.ko' -print0 | tar --null -czf "$HOME/kernel_modules.tar.gz" -T - ) 2>/dev/null || true
-          fi
-          ls -lh "$HOME"/*.tar.gz || true
+          # 导出符号全集 = Module.symvers 第 2 列（模块能用的符号必须在这里）
+          awk -F'\t' 'NF>=2 {print $2}' "$OUTK/Module.symvers" | sed 's/@.*//' | sed '/^$/d' | sort -u > "$HOME/ksym.txt"
+          wc -l < "$HOME/ksym.txt" | xargs echo "ksym total(Module.symvers):"
+
+          # 每个 .ko 的 UND 符号（readelf 对 ET_REL 的列：Num Value Size Type Bind Vis Ndx Name）
+          : > "$HOME/und_all.txt"
+          find "$OUTK" -name '*.ko' > "$HOME/ko_list.txt"
+          wc -l < "$HOME/ko_list.txt" | xargs echo "ko list:"
+          while IFS= read -r ko; do
+            readelf -sW "$ko" 2>/dev/null | awk -v k="$ko" '$4=="NOTYPE"||$4=="FUNC"||$4=="OBJECT"||$4=="WEAK"{ if ($7=="UND" && $8!="") print $8"\t"k }'
+          done < "$HOME/ko_list.txt" | sed 's/@.*\t/\t/' | sort -u > "$HOME/und_all.txt"
+          wc -l < "$HOME/und_all.txt" | xargs echo "und refs:"
+
+          awk -F'\t' 'NR==FNR{a[$1]=1;next} !($1 in a){print $1"\t"$2}' \
+            "$HOME/ksym.txt" "$HOME/und_all.txt" > "$HOME/unresolved.txt"
+          wc -l < "$HOME/unresolved.txt" | xargs echo "unresolved refs:"
+          awk -F'\t' '{c[$1]++} END{for(s in c) printf "%6d  %s\n", c[s], s}' \
+            "$HOME/unresolved.txt" | sort -rn > "$HOME/unresolved-by-sym.txt"
+          wc -l < "$HOME/unresolved-by-sym.txt" | xargs echo "distinct unresolved symbols:"
+          head -40 "$HOME/unresolved-by-sym.txt"
+
+          # 打包内核产物（Image + 全部 .ko），供本地拼 boot.img
+          mkdir -p "$HOME/art"
+          cp "$OUTK/arch/arm64/boot/Image" "$HOME/art/Image" 2>/dev/null && ls -l "$HOME/art/Image"
+          tar -C "$HOME/art" -czf "$HOME/kernel_artifacts.tar.gz" Image
+          tar -C "$OUTK" -czf "$HOME/kernel_modules.tar.gz" -T "$HOME/ko_list.txt"
+          echo "kmod entries: $(tar -tzf "$HOME/kernel_modules.tar.gz" | wc -l)"
+          ls -lh "$HOME"/*.tar.gz
 
       - name: 7 收集
         if: always()
@@ -1173,8 +1180,11 @@ jobs:
           cp -v "$HOME/mdp_dump.txt" "$OUT/" || true
           cp -v "$HOME/unresolved.txt" "$OUT/" || true
           cp -v "$HOME/unresolved-by-sym.txt" "$OUT/" || true
+          cp -v "$HOME/ksym.txt" "$OUT/" || true
           cp -v "$HOME/kernel_artifacts.tar.gz" "$OUT/" || true
           cp -v "$HOME/kernel_modules.tar.gz" "$OUT/" || true
+          cp -v "$HOME/out_k/Module.symvers" "$OUT/" || true
+          cp -v "$HOME/k73/out_k/Module.symvers" "$OUT/" || true
           {
             echo "manifest=${{ inputs.manifest_branch }}"
             head -4 "$HOME/k73/common/Makefile" 2>/dev/null
