@@ -1132,7 +1132,7 @@ jobs:
           echo "===== 现场 ====="
           ls -l "$OUTK/vmlinux" "$OUTK/Module.symvers" "$OUTK/arch/arm64/boot/Image" 2>&1 | head -5
           VENDOR="$HOME/k73/common-modules"
-          echo "ko in OUTK: $(find "$OUTK" -name '*.ko' 2>/dev/null | wc -l)   ko in vendor tree: $(find "$VENDOR" -name '*.ko' 2>/dev/null | wc -l)"
+          echo "ko in OUTK: $(find "$OUTK" -name '*.ko' 2>/dev/null | wc -l)   ko in vendor tree: $(find "$VENDOR" -name '*.ko' 2>/dev/null | wc -l)   ko under HOME: $(find "$HOME" -name '*.ko' 2>/dev/null | wc -l)"
           command -v readelf nm objdump || true
 
           # 导出符号全集 = Module.symvers 第 2 列（模块能用的符号必须在这里）
@@ -1141,9 +1141,11 @@ jobs:
 
           # 每个 .ko 的 UND 符号（readelf 对 ET_REL 的列：Num Value Size Type Bind Vis Ndx Name）
           : > "$HOME/und_all.txt"
-          # 注意：ACK 模块编在 $OUTK，厂商模块是 in-tree 编在 $HOME/k73/common-modules 下，
-          # 只扫 $OUTK 会漏掉全部厂商模块（#128 就是只收 197/933）
-          find "$OUTK" "$VENDOR" -name '*.ko' 2>/dev/null | sort > "$HOME/ko_list.txt"
+          # 注意：厂商模块的 .ko 并不落在 out_k，也不落在 $HOME/k73/common-modules，
+          # 而是随 DEVICE_MODULES_PATH 的相对前缀落在 $HOME/common-modules（#128/#129 都因此漏收）
+          find "$HOME" -name '*.ko' 2>/dev/null | sort > "$HOME/ko_list.txt"
+          echo "--- .ko 分布（按顶层目录）---"
+          sed "s|^$HOME/||" "$HOME/ko_list.txt" | cut -d/ -f1 | sort | uniq -c | sort -rn | head -8
           wc -l < "$HOME/ko_list.txt" | xargs echo "ko list:"
           while IFS= read -r ko; do
             readelf -sW "$ko" 2>/dev/null | awk -v k="$ko" '$4=="NOTYPE"||$4=="FUNC"||$4=="OBJECT"||$4=="WEAK"{ if ($7=="UND" && $8!="") print $8"\t"k }'
@@ -1164,10 +1166,7 @@ jobs:
           tar -C "$HOME/art" -czf "$HOME/kernel_artifacts.tar.gz" Image
           rm -rf "$HOME/mods"; mkdir -p "$HOME/mods"
           while IFS= read -r ko; do
-            case "$ko" in
-              "$OUTK"/*)  rel="ack/${ko#"$OUTK"/}" ;;
-              *)          rel="vendor/${ko#*/common-modules/}" ;;
-            esac
+            rel="${ko#"$HOME"/}"
             mkdir -p "$HOME/mods/$(dirname "$rel")"
             cp -f "$ko" "$HOME/mods/$rel"
           done < "$HOME/ko_list.txt"
