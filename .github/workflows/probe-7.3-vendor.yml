@@ -1073,6 +1073,32 @@ jobs:
           # 原因：Makefile.ext 里这个变量只在顶层作用域有效，没有 export，
           # 递归到子目录（make[N]，N≥6）就丢了。Kleaf 是靠环境变量传的，纯 kbuild 不会。
           # 在命令行上赋值 —— make 的命令行变量对所有层级的 sub-make 都可见。
+
+          # #125：7.3 给 IIO/DMA-BUF/PWM 的导出加了 symbol namespace，
+          # 厂商驱动只用了符号、没声明 import，modpost 报 57 条
+          #   "module uses symbol 'x' from namespace 'NS', but does not import it"
+          # 修法就是给用到这些头的每个 .c 补一行 MODULE_IMPORT_NS(NS)。
+          # 用 -F 按头文件命中来补，幂等（已存在就跳过）。
+          cd "$HOME/k73/$KDM"
+          patch_ns() {
+            hdr="$1"; ns="$2"; n=0
+            while IFS= read -r f; do
+              if ! grep -q "MODULE_IMPORT_NS($ns)" "$f"; then
+                printf '\n/* k73: 7.3 symbol namespace import */\nMODULE_IMPORT_NS(%s);\n' "$ns" >> "$f"
+                n=$((n+1))
+              fi
+            done < <(grep -rlE --include='*.c' "#[[:space:]]*include[[:space:]]*<$hdr>" . 2>/dev/null)
+            echo "ns $ns -> $n file(s)"
+          }
+          patch_ns 'linux/iio/consumer\.h' IIO_CONSUMER
+          patch_ns 'linux/dma-heap\.h' DMA_BUF_HEAP
+          patch_ns 'linux/pwm\.h' PWM
+          for f in drivers/iio/adc/mt6375-auxadc.c drivers/dma-buf/heaps/system_heap.c \
+                   drivers/dma-buf/heaps/mtk_heap_debug.c drivers/dma-buf/heaps/mtk_heap_refill.c; do
+            [ -f "$f" ] && { grep -q 'MODULE_IMPORT_NS' "$f" || printf '\nMODULE_IMPORT_NS(IIO_CONSUMER);\nMODULE_IMPORT_NS(DMA_BUF_HEAP);\n' >> "$f"; }
+          done
+          cd "$HOME/k73"
+
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
             DEVICE_MODULES_PATH="$HOME/k73/$KDM" \
             KCFLAGS="$KCFLAGS" KBUILD_MODPOST_WARN=1 -j"$(nproc)" -O -k Image modules \
