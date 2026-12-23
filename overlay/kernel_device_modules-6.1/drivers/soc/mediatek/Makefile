@@ -7,15 +7,14 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/mmdvfs/
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/iommu/arm/arm-smmu-v3/
 ccflags-y += -I$(srctree)/drivers/soc/mediatek/
 obj-$(CONFIG_MTK_CMDQ) += mtk-cmdq-helper.o
-# k73: 7.3 ACK 里已有同名模块（mtk-dvfsrc / mtk-socinfo），厂商这份摘掉避免模块名冲突
-# obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc.o mtk-dvfsrc-start.o
+obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc.o mtk-dvfsrc-start.o
 obj-$(CONFIG_MTK_IPI) += mtk_tinysys_ipi.o
 obj-$(CONFIG_MTK_MBOX) += mtk-mbox.o
 obj-$(CONFIG_DEVICE_MODULES_MTK_PMIC_WRAP) += mtk-pmic-wrap.o
 obj-$(CONFIG_DEVICE_MODULES_MTK_SCPSYS) += mtk-scpsys.o mtk-pm-domain-disable-unused.o
-# k73: drop scpsys-dummy
+# k73: drop scpsys-dummy（与 mtk-scpsys 重复导出）
 # obj-$(CONFIG_DEVICE_MODULES_MTK_SCPSYS) += scpsys-dummy.o
-# k73: drop scpsys-dummy
+# k73: drop scpsys-dummy（与 mtk-scpsys 重复导出）
 # scpsys-dummy-$(CONFIG_DEVICE_MODULES_MTK_SCPSYS) += mtk-scpsys-dummy.o
 ifneq ($(wildcard $(srctree)/$(src)/mtk-scpsys-mt6878.c),)
 obj-$(CONFIG_DEVICE_MODULES_MTK_SCPSYS) += mtk-scpsys-mt6878.o mtk-scpsys-bringup.o
@@ -43,5 +42,4 @@ obj-$(CONFIG_DEVICE_MODULES_MTK_DEVAPC) += devapc/
 obj-$(CONFIG_MTK_DEVMPU) += devmpu/
 obj-$(CONFIG_MTK_MMDVFS) += mtk-mmdvfs.o mtk-mmdvfs-v3.o
 obj-$(CONFIG_DEVICE_MODULES_MTK_MMSYS) += mtk-mutex.o
-# k73: 7.3 ACK 里已有同名模块（mtk-dvfsrc / mtk-socinfo），厂商这份摘掉避免模块名冲突
-# obj-$(CONFIG_MTK_SOCINFO) += mtk-socinfo.o
+obj-$(CONFIG_MTK_SOCINFO) += mtk-socinfo.o
