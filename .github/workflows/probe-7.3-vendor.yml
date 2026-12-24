@@ -1166,10 +1166,14 @@ jobs:
               python3 "$GITHUB_WORKSPACE/probe/deinit_from_log.py" "$HOME/probe.log" "$HOME/k73/$KDM" || true
               fixed=1
             fi
-            if [ "$rnd" -ge 1 ] && [ -f "$HOME/out_k/vmlinux" ] && grep -q "undefined!" "$HOME/probe.log"; then
+            if [ -f "$HOME/out_k/vmlinux" ]; then
               echo "----- gen ack exports (round $rnd) -----"
-              python3 "$GITHUB_WORKSPACE/probe/gen_exports.py" "$HOME/probe.log" "$HOME/k73/common" "$HOME/out_k/vmlinux" || true
-              if [ -f "$HOME/k73/common/kernel/k73_exports.c" ]; then fixed=1; fi
+              if python3 "$GITHUB_WORKSPACE/probe/gen_exports.py" \
+                   "$HOME/out_k" "$HOME/out_k/vmlinux" "$HOME/k73/common" "$HOME"; then
+                echo "no new export to add"
+              else
+                fixed=1
+              fi
             fi
             if [ "$fixed" = "0" ]; then
               echo "no auto-fixable issue left at round $rnd"
