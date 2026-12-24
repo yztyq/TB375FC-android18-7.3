@@ -1119,6 +1119,18 @@ jobs:
           #   mtk_drm_crtc.c 两处是 create(name) + add(ptr) 两步行，7.3 合成 register(NULL,name)；
           #   gf_spi_tee.c 两处是对【内嵌】struct wakeup_source 调 add/remove(&x)，
           #   7.3 已无此 API（内嵌锁模型整体删掉），直接摘掉，只丢指纹唤醒锁。
+          # #139 取证：VCM 驱动同时存在 _Main / _Main2 / _Main3 三套后缀，
+          # 由 lens_list.h 的宏决定。main2af.ko 里驱动侧落成 _Main、调用侧要 _Main2，
+          # 所以先打印：树里有几个 lens_list.h、各自把 LC898217AF 映射成什么。
+          echo "===== lens_list.h 取证 ====="
+          find "$HOME/k73/$KDM/drivers/misc/mediatek/lens" -name 'lens_list.h' 2>/dev/null | head -10 || true
+          for lf in $(find "$HOME/k73/$KDM/drivers/misc/mediatek/lens" -name 'lens_list.h' 2>/dev/null | head -6); do
+            echo "--- $lf"
+            grep -nE "LC898217AF_SetI2Cclient|AK7371AF_SetI2Cclient" "$lf" | head -4 || true
+          done
+          echo "===== main2af 目标符号现状 ====="
+          nm "$HOME/out_k/drivers/../../common-modules/mediatek/$KDM/drivers/misc/mediatek/lens/vcm/proprietary/main2/main2af.o" 2>/dev/null | grep -E "LC898217AF_SetI2Cclient" | head -6 || true
+
           echo "===== wakeup_source_* 定向修改 ====="
           python3 "$GITHUB_WORKSPACE/probe/fix_wakeup.py" "$HOME/k73/$KDM" || true
           grep -rn "wakeup_source_register(NULL" "$HOME/k73/$KDM" --include='*.c' | grep -E "mtk_drm_crtc" | head -5 || true
@@ -1135,7 +1147,11 @@ jobs:
           # probe 落进 .text，而它调用的辅助函数还在 .init.text，又产生新 mismatch。
           # 所以改成自动收敛循环：每轮从 probe.log 捞出 mismatch 的目标符号，
           # 去掉它们定义处的 __init，增量重编，最多 6 轮。
-          for rnd in 1 2 3 4 5 6; do
+          # #139：把「未解析符号」也接进同一个收敛循环 —— 7.3 收紧导出的那批
+          # (register_syscore_ops / alarm_start / of_get_named_gpio_flags ...)
+          # 在 ACK kernel/ 下生成 k73_exports.c 补 EXPORT_SYMBOL_GPL，只补
+          # vmlinux 里真实存在的符号，不存在的不碰（否则链接会挂）。
+          for rnd in 1 2 3 4 5 6 7 8; do
             echo "----- build round $rnd -----"
             make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
               DEVICE_MODULES_PATH="$HOME/k73/$KDM" \
@@ -1149,6 +1165,11 @@ jobs:
             if grep -q "Section mismatches detected" "$HOME/probe.log"; then
               python3 "$GITHUB_WORKSPACE/probe/deinit_from_log.py" "$HOME/probe.log" "$HOME/k73/$KDM" || true
               fixed=1
+            fi
+            if [ "$rnd" -ge 1 ] && [ -f "$HOME/out_k/vmlinux" ] && grep -q "undefined!" "$HOME/probe.log"; then
+              echo "----- gen ack exports (round $rnd) -----"
+              python3 "$GITHUB_WORKSPACE/probe/gen_exports.py" "$HOME/probe.log" "$HOME/k73/common" "$HOME/out_k/vmlinux" || true
+              if [ -f "$HOME/k73/common/kernel/k73_exports.c" ]; then fixed=1; fi
             fi
             if [ "$fixed" = "0" ]; then
               echo "no auto-fixable issue left at round $rnd"
