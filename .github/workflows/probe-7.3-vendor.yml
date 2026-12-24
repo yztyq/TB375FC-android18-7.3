@@ -1131,10 +1131,22 @@ jobs:
           python3 "$GITHUB_WORKSPACE/probe/fix_section.py" "$HOME/k73/$KDM" || true
           cd "$HOME/k73"
 
-          make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
-            DEVICE_MODULES_PATH="$HOME/k73/$KDM" \
-            KCFLAGS="$KCFLAGS" KBUILD_MODPOST_WARN=1 -j"$(nproc)" -O -k Image modules \
-            > "$HOME/probe.log" 2>&1 || echo "make failed (expected during probe)"
+          # #136 教训：section mismatch 会连锁 —— 去掉 probe 的 __init 后，
+          # probe 落进 .text，而它调用的辅助函数还在 .init.text，又产生新 mismatch。
+          # 所以改成自动收敛循环：每轮从 probe.log 捞出 mismatch 的目标符号，
+          # 去掉它们定义处的 __init，增量重编，最多 6 轮。
+          for rnd in 1 2 3 4 5 6; do
+            echo "----- build round $rnd -----"
+            make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
+              DEVICE_MODULES_PATH="$HOME/k73/$KDM" \
+              KCFLAGS="$KCFLAGS" KBUILD_MODPOST_WARN=1 -j"$(nproc)" -O -k Image modules \
+              >> "$HOME/probe.log" 2>&1 || echo "make failed (round $rnd)"
+            if ! grep -q "Section mismatches detected" "$HOME/probe.log"; then
+              echo "no section mismatch left at round $rnd"
+              break
+            fi
+            python3 "$GITHUB_WORKSPACE/probe/deinit_from_log.py" "$HOME/probe.log" "$HOME/k73/$KDM" || true
+          done
           echo "===== 关键失败行 ====="
           grep -nE 'error:|No such file|No rule to make|undefined reference|Error [0-9]+' "$HOME/probe.log" | tail -60 || true
           echo "===== 尾部 ====="
