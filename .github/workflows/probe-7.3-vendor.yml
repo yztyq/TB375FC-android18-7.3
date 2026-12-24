@@ -1123,13 +1123,16 @@ jobs:
           # 由 lens_list.h 的宏决定。main2af.ko 里驱动侧落成 _Main、调用侧要 _Main2，
           # 所以先打印：树里有几个 lens_list.h、各自把 LC898217AF 映射成什么。
           echo "===== lens_list.h 取证 ====="
-          find "$HOME/k73/$KDM/drivers/misc/mediatek/lens" -name 'lens_list.h' 2>/dev/null | head -10 || true
-          for lf in $(find "$HOME/k73/$KDM/drivers/misc/mediatek/lens" -name 'lens_list.h' 2>/dev/null | head -6); do
+          LENS="$HOME/k73/common-modules/mediatek/$KDM/drivers/misc/mediatek/lens"
+          find "$LENS" -name 'lens_list.h' 2>/dev/null | head -12 || true
+          for lf in $(find "$LENS" -name 'lens_list.h' 2>/dev/null | head -6); do
             echo "--- $lf"
-            grep -nE "LC898217AF_SetI2Cclient|AK7371AF_SetI2Cclient" "$lf" | head -4 || true
+            grep -nE "LC898217AF_SetI2Cclient" "$lf" | head -3 || true
           done
-          echo "===== main2af 目标符号现状 ====="
-          nm "$HOME/out_k/drivers/../../common-modules/mediatek/$KDM/drivers/misc/mediatek/lens/vcm/proprietary/main2/main2af.o" 2>/dev/null | grep -E "LC898217AF_SetI2Cclient" | head -6 || true
+          echo "===== 编译 main2 驱动时用的 -I 顺序 ====="
+          grep -n "subdir-ccflags-y" "$LENS/vcm/proprietary/main2/Makefile" 2>/dev/null | head -6 || true
+          echo "===== 上层 Makefile 里的 lens -I ====="
+          grep -rn "lens.*inc" "$LENS/Makefile" "$LENS/vcm/Makefile" "$LENS/vcm/proprietary/Makefile" 2>/dev/null | head -10 || true
 
           echo "===== wakeup_source_* 定向修改 ====="
           python3 "$GITHUB_WORKSPACE/probe/fix_wakeup.py" "$HOME/k73/$KDM" || true
@@ -1166,13 +1169,13 @@ jobs:
               python3 "$GITHUB_WORKSPACE/probe/deinit_from_log.py" "$HOME/probe.log" "$HOME/k73/$KDM" || true
               fixed=1
             fi
-            if [ -f "$HOME/out_k/vmlinux" ]; then
+            if [ -f "$HOME/out_k/vmlinux" ] && [ -f "$HOME/out_k/Module.symvers" ]; then
               echo "----- gen ack exports (round $rnd) -----"
-              if python3 "$GITHUB_WORKSPACE/probe/gen_exports.py" \
-                   "$HOME/out_k" "$HOME/out_k/vmlinux" "$HOME/k73/common" "$HOME"; then
-                echo "no new export to add"
-              else
-                fixed=1
+              python3 "$GITHUB_WORKSPACE/probe/collect_und.py" "$HOME" "$HOME/out_k/Module.symvers" "$HOME/und_syms.txt" || true
+              if [ -f "$HOME/und_syms.txt" ]; then
+                added=$(python3 "$GITHUB_WORKSPACE/probe/gen_exports.py" "$HOME/und_syms.txt" "$HOME/k73/common" "$HOME/out_k/vmlinux" | sed -n 's/^new=//p' | tail -1)
+                echo "export added: ${added:-0}"
+                if [ "${added:-0}" != "0" ]; then fixed=1; fi
               fi
             fi
             if [ "$fixed" = "0" ]; then
