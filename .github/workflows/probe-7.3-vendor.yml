@@ -1110,17 +1110,18 @@ jobs:
             "common/drivers/pinctrl/mediatek/Makefile:pinctrl-mtk-v2\\.o" \
             "common/drivers/soc/mediatek/Makefile:mtk-dvfsrc\\.o" \
             "common/drivers/soc/mediatek/Makefile:mtk-socinfo\\.o"; do
-            f="common/${spec%%:*}"; f="${f#common/common/}"; pat="${spec##*:}"
+            f="${spec%%:*}"; pat="${spec##*:}"
             [ -f "$f" ] && sed -i -E "s@^([^#[:space:]].*${pat})@# k73-ack-drop \\1@" "$f" && echo "  patched $f ($pat)"
           done
           grep -n "k73-ack-drop" common/drivers/clk/mediatek/Makefile common/drivers/pinctrl/mediatek/Makefile common/drivers/soc/mediatek/Makefile || true
 
-          # #132 教训：wakeup_source_add(ws) 是 1 参数，wakeup_source_register(dev,name)
-          # 是 2 参数，盲改名直接把 mtk_drm_crtc.c / gf_spi_tee.c 改出
-          # "too few arguments" 编译错误。这轮先只把现场打出来（3 个文件），
-          # 按真实上下文做定向修改，不再全局 sed。
-          echo "===== wakeup_source_* 调用现场 ====="
-          grep -rnE --include='*.c' 'wakeup_source_(add|remove|create|register)\(' "$HOME/k73/$KDM" 2>/dev/null | head -40 || true
+          # #134：按 #133 打印出的真实现场做定向修改。
+          #   mtk_drm_crtc.c 两处是 create(name) + add(ptr) 两步行，7.3 合成 register(NULL,name)；
+          #   gf_spi_tee.c 两处是对【内嵌】struct wakeup_source 调 add/remove(&x)，
+          #   7.3 已无此 API（内嵌锁模型整体删掉），直接摘掉，只丢指纹唤醒锁。
+          echo "===== wakeup_source_* 定向修改 ====="
+          python3 "$GITHUB_WORKSPACE/probe/fix_wakeup.py" "$HOME/k73/$KDM" || true
+          grep -rn "wakeup_source_register(NULL" "$HOME/k73/$KDM" --include='*.c' | grep -E "mtk_drm_crtc" | head -5 || true
           cd "$HOME/k73"
 
           make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
