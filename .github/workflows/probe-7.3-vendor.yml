@@ -1141,11 +1141,19 @@ jobs:
               DEVICE_MODULES_PATH="$HOME/k73/$KDM" \
               KCFLAGS="$KCFLAGS" KBUILD_MODPOST_WARN=1 -j"$(nproc)" -O -k Image modules \
               >> "$HOME/probe.log" 2>&1 || echo "make failed (round $rnd)"
-            if ! grep -q "Section mismatches detected" "$HOME/probe.log"; then
-              echo "no section mismatch left at round $rnd"
+            fixed=0
+            if grep -q "exported twice" "$HOME/probe.log"; then
+              python3 "$GITHUB_WORKSPACE/probe/dedupe_exports.py" "$HOME/probe.log" "$HOME/k73/$KDM" || true
+              fixed=1
+            fi
+            if grep -q "Section mismatches detected" "$HOME/probe.log"; then
+              python3 "$GITHUB_WORKSPACE/probe/deinit_from_log.py" "$HOME/probe.log" "$HOME/k73/$KDM" || true
+              fixed=1
+            fi
+            if [ "$fixed" = "0" ]; then
+              echo "no auto-fixable issue left at round $rnd"
               break
             fi
-            python3 "$GITHUB_WORKSPACE/probe/deinit_from_log.py" "$HOME/probe.log" "$HOME/k73/$KDM" || true
           done
           echo "===== 关键失败行 ====="
           grep -nE 'error:|No such file|No rule to make|undefined reference|Error [0-9]+' "$HOME/probe.log" | tail -60 || true
