@@ -1233,13 +1233,15 @@ jobs:
               printf "%-42s ksym=%s  vmlinux=%s\n" "$s" "$(grep -cx "$s" "$HOME/ksym.txt")" "${v:-MISSING}"
             done
             echo "===== 相关 CONFIG ====="
-            grep -E "^CONFIG_(RTC_CLASS|RTC_HCTOSYS|PM_SLEEP|SUSPEND|GPIOLIB|OF_GPIO|GPIOLIB_IRGCHIP|MTK_TRUSTED_MEMORY_SUBSYSTEM|MTK_MKP|MTK_SECURE_MEM|MTK_IOMMU|MTK_ALARM|SCHED_CORE)" "$OUTK/.config" 2>/dev/null || echo "(no match)"
+            grep -E "^CONFIG_(RTC_CLASS|RTC_LIB|RTC_HCTOSYS|PM_SLEEP|SUSPEND|GPIOLIB|GPIOLIB_LEGACY|OF_GPIO|GPIOLIB_IRGCHIP|MTK_TRUSTED_MEMORY_SUBSYSTEM|MTK_MKP|MTK_SECURE_MEM|MTK_IOMMU|MTK_ALARM|SCHED_CORE|SCHED_INFO|TRIM_UNUSED_KSYMS|UNUSED_KSYMS_WHITELIST|LTO_CLANG|LTO_CLANG_THIN|MODULE_SIG|MODULE_SIG_FORCE)" "$OUTK/.config" 2>/dev/null || echo "(no match)"
             echo "===== 我们这棵树里这些符号的定义/导出（源码级，最可信）====="
             cd "$HOME/k73/common" 2>/dev/null || cd "$HOME/ack/common"
+            echo "pwd=$(pwd) common_files=$(ls | wc -l) src_c=$(find . -name '*.c' | wc -l)"
+            echo "[control] alarmtimer.c=$(ls kernel/time/alarmtimer.c 2>&1 | head -1)"
             for s in $SYMS; do
-              echo "-- $s"
-              grep -rnE "^EXPORT_SYMBOL(_GPL|_NS)?\($s\)" --include=*.c . 2>/dev/null | head -2
-              grep -rnE "^[A-Za-z_][A-Za-z0-9_ \*]*\b$s\(.*\)\s*$|^[A-Za-z_][A-Za-z0-9_ \*]*\b$s\(.*\)$" --include=*.c . 2>/dev/null | head -2
+              echo "-- $s  src_hits=$(grep -rl "\b$s\b" --include=*.c kernel drivers mm include 2>/dev/null | wc -l)  symvers_hits=$(grep -c "\b$s\b" "$OUTK/Module.symvers" 2>/dev/null)"
+              grep -rn "^EXPORT_SYMBOL" --include=*.c kernel drivers 2>/dev/null | grep "\b$s\b" | head -2
+              echo "   nm_partial: $(nm "$OUTK/vmlinux" 2>/dev/null | grep -w "$s" | head -2 | tr '\n' ' ')"
             done
             echo "===== vmlinux 导出总数 ====="
             awk -F'\t' '$3=="vmlinux"' "$OUTK/Module.symvers" 2>/dev/null | wc -l
