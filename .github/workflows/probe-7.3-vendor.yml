@@ -220,6 +220,95 @@ jobs:
           cp -v "$HOME/metrics_src2.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
           wc -l "$HOME/metrics_src2.txt"
 
+      - name: 4b2 写入 7.3 兼容层 k73_compat.c（alarm_start* / register_syscore_ops）
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          C="$HOME/k73/common"
+          cat > "$C/kernel/k73_compat.c" <<'K73EOF'
+          // SPDX-License-Identifier: GPL-2.0
+          /*
+           * k73_compat.c - 7.3 (android18-7.3-lts) 兼容层
+           * 7.3.6 把一批旧 API 改了名或删了，厂商 6.1 驱动仍在调用旧名字。
+           * 这里只做「旧名 -> 新名」的转发，不改变任何行为。
+           */
+          #include <linux/export.h>
+          #include <linux/kernel.h>
+          #include <linux/slab.h>
+          #include <linux/list.h>
+          #include <linux/container_of.h>
+          #include <linux/device.h>
+          #include <linux/alarmtimer.h>
+          #include <linux/syscore_ops.h>
+
+          /* ============ 1) alarmtimer：alarm_start* -> alarm_start_timer(alarm, expires, relative) ============ */
+          void alarm_start(struct alarm *alarm, ktime_t start)
+          {
+          	alarm_start_timer(alarm, start, false);
+          }
+          EXPORT_SYMBOL_GPL(alarm_start);
+
+          void alarm_start_relative(struct alarm *alarm, ktime_t start)
+          {
+          	alarm_start_timer(alarm, start, true);
+          }
+          EXPORT_SYMBOL_GPL(alarm_start_relative);
+
+          /* ============ 2) syscore：register_syscore_ops -> register_syscore(struct syscore *) ============ */
+          struct k73_sc_wrap {
+          	struct syscore sc;
+          	struct syscore_ops *ops;
+          };
+
+          static int k73_sc_suspend(void *data)
+          {
+          	struct k73_sc_wrap *w = container_of(data, struct k73_sc_wrap, sc);
+
+          	return (w->ops && w->ops->suspend) ? w->ops->suspend(NULL) : 0;
+          }
+
+          static void k73_sc_resume(void *data)
+          {
+          	struct k73_sc_wrap *w = container_of(data, struct k73_sc_wrap, sc);
+
+          	if (w->ops && w->ops->resume)
+          		w->ops->resume(NULL);
+          }
+
+          static void k73_sc_shutdown(void *data)
+          {
+          	struct k73_sc_wrap *w = container_of(data, struct k73_sc_wrap, sc);
+
+          	if (w->ops && w->ops->shutdown)
+          		w->ops->shutdown(NULL);
+          }
+
+          static const struct syscore_ops k73_sc_ops = {
+          	.suspend = k73_sc_suspend,
+          	.resume = k73_sc_resume,
+          	.shutdown = k73_sc_shutdown,
+          };
+
+          void register_syscore_ops(struct syscore_ops *ops)
+          {
+          	struct k73_sc_wrap *w = kzalloc(sizeof(*w), GFP_KERNEL);
+
+          	if (!w) {
+          		pr_err("k73_compat: register_syscore_ops kzalloc failed\n");
+          		return;
+          	}
+          	w->ops = ops;
+          	w->sc.ops = &k73_sc_ops;
+          	w->sc.data = w;
+          	register_syscore(&w->sc);
+          }
+          EXPORT_SYMBOL_GPL(register_syscore_ops);
+          K73EOF
+          grep -q 'k73_compat.o' "$C/kernel/Makefile" || echo 'obj-y += k73_compat.o' >> "$C/kernel/Makefile"
+          echo '--- Makefile tail ---'; tail -4 "$C/kernel/Makefile"
+          echo '--- compat head ---'; head -12 "$C/kernel/k73_compat.c"
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
