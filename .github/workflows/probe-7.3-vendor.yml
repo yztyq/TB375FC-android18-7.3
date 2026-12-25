@@ -169,6 +169,39 @@ jobs:
           KDM_FG
           tail -3 "$KDM/BUILD.bazel"
 
+      - name: 4b 源码快照取证（不依赖编译，10 分钟出真相）
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          C="$HOME/k73/common"
+          {
+            echo "===== 内核版本 / 提交 ====="
+            head -4 "$C/Makefile"
+            git -C "$C" log -1 --oneline 2>&1 | head -2
+            echo "===== alarmtimer.c（有没有 alarm_start / forward / restart）====="
+            wc -l "$C/kernel/time/alarmtimer.c"
+            grep -n "EXPORT_SYMBOL" "$C/kernel/time/alarmtimer.c"
+            echo "===== syscore.c（register_syscore_ops 在不在）====="
+            wc -l "$C/drivers/base/syscore.c"
+            sed -n '1,45p' "$C/drivers/base/syscore.c"
+            echo "===== gpio 旧 API（devm_gpio_request / of_get_named_gpio_flags）====="
+            ls "$C/drivers/gpio/" | grep -i -E "legacy|devres"
+            grep -rn "devm_gpio_request" "$C/drivers/gpio/" "$C/include/linux/gpio.h" 2>/dev/null | head -6
+            echo "===== capacity_orig_of / set_next_entity ====="
+            grep -rn "capacity_orig_of" "$C/kernel/sched/" 2>/dev/null | head -5
+            grep -rn "set_next_entity" "$C/kernel/sched/fair.c" 2>/dev/null | head -5
+            echo "===== mmc_can_gpio_cd ====="
+            grep -rn "mmc_can_gpio_cd" "$C/drivers/mmc/" 2>/dev/null | head -5
+            echo "===== 上面这些名字在整棵树的命中数（含 .h）====="
+            for s in alarm_start alarm_start_relative register_syscore_ops devm_gpio_request of_get_named_gpio_flags mmc_can_gpio_cd capacity_orig_of; do
+              printf "%-28s tree_hits=%s\n" "$s" "$(grep -rIl "\b$s\b" "$C" 2>/dev/null | wc -l)"
+            done
+          } > "$HOME/metrics_src.txt" 2>&1
+          mkdir -p "$GITHUB_WORKSPACE/out_metrics"
+          cp -v "$HOME/metrics_src.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
+          cat "$HOME/metrics_src.txt"
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
