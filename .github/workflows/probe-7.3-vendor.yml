@@ -1154,7 +1154,7 @@ jobs:
           # (register_syscore_ops / alarm_start / of_get_named_gpio_flags ...)
           # 在 ACK kernel/ 下生成 k73_exports.c 补 EXPORT_SYMBOL_GPL，只补
           # vmlinux 里真实存在的符号，不存在的不碰（否则链接会挂）。
-          for rnd in 1 2 3 4 5 6 7 8; do
+          for rnd in 1 2 3 4; do
             echo "----- build round $rnd -----"
             make -C common O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="$HOME/ccwrap.sh" \
               DEVICE_MODULES_PATH="$HOME/k73/$KDM" \
@@ -1219,6 +1219,21 @@ jobs:
           awk -F'\t' 'NF>=2 {print $2}' "$OUTK/Module.symvers" | sed 's/@.*//' | sed '/^$/d' | sort -u > "$HOME/ksym.txt"
           wc -l < "$HOME/ksym.txt" | xargs echo "ksym total(Module.symvers):"
 
+          # #146 取证：这些符号到底是「vmlinux 里有但没导出」还是「根本没编进 vmlinux」
+          SYMS="alarm_start alarm_start_relative register_syscore_ops devm_gpio_request of_get_named_gpio_flags mmc_can_gpio_cd capacity_orig_of set_next_entity dmabuf_to_secure_handle trusted_mem_api_query_pa is_mtk_sec_heap_dmabuf"
+          {
+            echo "===== 符号真相（ksym=Module.symvers 导出; vmlinux=nm 类型/地址，空=不存在）====="
+            for s in $SYMS; do
+              v=$(nm "$OUTK/vmlinux" 2>/dev/null | awk -v s="$s" '$3==s{print $2"@"$1}' | tr '\n' ' ')
+              printf "%-42s ksym=%s  vmlinux=%s\n" "$s" "$(grep -cx "$s" "$HOME/ksym.txt")" "${v:-MISSING}"
+            done
+            echo "===== 相关 CONFIG ====="
+            grep -E "^CONFIG_(RTC_CLASS|RTC_HCTOSYS|PM_SLEEP|SUSPEND|GPIOLIB|OF_GPIO|GPIOLIB_IRGCHIP|MTK_TRUSTED_MEMORY_SUBSYSTEM|MTK_MKP|MTK_SECURE_MEM|MTK_IOMMU|MTK_ALARM|SCHED_CORE)" "$OUTK/.config" 2>/dev/null || echo "(no match)"
+            echo "===== vmlinux 导出总数 ====="
+            awk -F'\t' '$3=="vmlinux"' "$OUTK/Module.symvers" 2>/dev/null | wc -l
+          } > "$HOME/metrics_sym.txt"
+          cat "$HOME/metrics_sym.txt"
+
           # 每个 .ko 的 UND 符号（readelf 对 ET_REL 的列：Num Value Size Type Bind Vis Ndx Name）
           : > "$HOME/und_all.txt"
           # 注意：厂商模块的 .ko 并不落在 out_k，也不落在 $HOME/k73/common-modules，
@@ -1277,6 +1292,8 @@ jobs:
           cp -v "$HOME/ksym.txt" "$OUT/" || true
           cp -v "$HOME/kernel_artifacts.tar.gz" "$OUT/" || true
           cp -v "$HOME/kernel_modules.tar.gz" "$OUT/" || true
+          M="$GITHUB_WORKSPACE/out_metrics"; mkdir -p "$M"
+          for f in unresolved.txt unresolved-by-sym.txt metrics_sym.txt merge.log versions.txt; do cp -v "$HOME/$f" "$M/" 2>/dev/null || true; done
           cp -v "$HOME/out_k/Module.symvers" "$OUT/" || true
           cp -v "$HOME/k73/out_k/Module.symvers" "$OUT/" || true
           {
@@ -1294,5 +1311,14 @@ jobs:
         with:
           name: probe-7.3-vendor
           path: out/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 9 上传小指标（几 KB，省得每轮拉 350MB）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k73-metrics
+          path: out_metrics/
           if-no-files-found: warn
           retention-days: 14
