@@ -200,7 +200,25 @@ jobs:
           } > "$HOME/metrics_src.txt" 2>&1
           mkdir -p "$GITHUB_WORKSPACE/out_metrics"
           cp -v "$HOME/metrics_src.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
-          cat "$HOME/metrics_src.txt"
+          # 第二轮：把写兼容层需要的精确签名/头文件原文抓回来
+          {
+            echo "===== alarmtimer.c 300-420（新签名：alarm_start_timer 等）====="
+            sed -n '300,420p' "$C/kernel/time/alarmtimer.c"
+            echo "===== include/linux/alarmtimer.h ====="
+            cat "$C/include/linux/alarmtimer.h"
+            echo "===== include/linux/syscore_ops.h ====="
+            cat "$C/include/linux/syscore_ops.h"
+            echo "===== sched: capacity_orig_of 的替代（sched.h 里的 cap 相关）====="
+            grep -nE "capacity_orig_of|cpu_cap|thermal_cap|capacity_of|capacity_curr_of" "$C/kernel/sched/sched.h" | head -25
+            echo "===== mmc: cd 相关新 API ====="
+            grep -rnE "mmc_gpio_get_cd|mmc_can_gpio_cd|mmc_gpiod_request_cd" "$C/drivers/mmc/core/" "$C/include/linux/mmc/" 2>/dev/null | head -12
+            echo "===== of: named gpio 新写法 ====="
+            grep -rnE "of_get_named_gpiod_flags|of_get_named_gpio_flags" "$C/drivers/of/" "$C/include/linux/of_gpio.h" 2>/dev/null | head -12
+            echo "===== include/linux/gpio.h 旧 API 面 ====="
+            sed -n '1,120p' "$C/include/linux/gpio.h"
+          } > "$HOME/metrics_src2.txt" 2>&1
+          cp -v "$HOME/metrics_src2.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
+          wc -l "$HOME/metrics_src2.txt"
 
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
