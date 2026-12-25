@@ -1222,13 +1222,25 @@ jobs:
           # #146 取证：这些符号到底是「vmlinux 里有但没导出」还是「根本没编进 vmlinux」
           SYMS="alarm_start alarm_start_relative register_syscore_ops devm_gpio_request of_get_named_gpio_flags mmc_can_gpio_cd capacity_orig_of set_next_entity dmabuf_to_secure_handle trusted_mem_api_query_pa is_mtk_sec_heap_dmabuf"
           {
+            echo "===== vmlinux 探测自检 ====="
+            ls -l "$OUTK/vmlinux" 2>&1 | head -2
+            nm --version 2>&1 | head -1
+            nm "$OUTK/vmlinux" 2>&1 | head -2
+            echo "nm lines: $(nm "$OUTK/vmlinux" 2>/dev/null | wc -l)"
             echo "===== 符号真相（ksym=Module.symvers 导出; vmlinux=nm 类型/地址，空=不存在）====="
             for s in $SYMS; do
-              v=$(nm "$OUTK/vmlinux" 2>/dev/null | awk -v s="$s" '$3==s{print $2"@"$1}' | tr '\n' ' ')
+              v=$(nm "$OUTK/vmlinux" 2>/dev/null | awk -v s="$s" '($3==s)||($2==s)||($3 ~ "^"s"$"){print $1" "$2" "$3" | "}' | tr '\n' ' ')
               printf "%-42s ksym=%s  vmlinux=%s\n" "$s" "$(grep -cx "$s" "$HOME/ksym.txt")" "${v:-MISSING}"
             done
             echo "===== 相关 CONFIG ====="
             grep -E "^CONFIG_(RTC_CLASS|RTC_HCTOSYS|PM_SLEEP|SUSPEND|GPIOLIB|OF_GPIO|GPIOLIB_IRGCHIP|MTK_TRUSTED_MEMORY_SUBSYSTEM|MTK_MKP|MTK_SECURE_MEM|MTK_IOMMU|MTK_ALARM|SCHED_CORE)" "$OUTK/.config" 2>/dev/null || echo "(no match)"
+            echo "===== 我们这棵树里这些符号的定义/导出（源码级，最可信）====="
+            cd "$HOME/k73/common" 2>/dev/null || cd "$HOME/ack/common"
+            for s in $SYMS; do
+              echo "-- $s"
+              grep -rnE "^EXPORT_SYMBOL(_GPL|_NS)?\($s\)" --include=*.c . 2>/dev/null | head -2
+              grep -rnE "^[A-Za-z_][A-Za-z0-9_ \*]*\b$s\(.*\)\s*$|^[A-Za-z_][A-Za-z0-9_ \*]*\b$s\(.*\)$" --include=*.c . 2>/dev/null | head -2
+            done
             echo "===== vmlinux 导出总数 ====="
             awk -F'\t' '$3=="vmlinux"' "$OUTK/Module.symvers" 2>/dev/null | wc -l
           } > "$HOME/metrics_sym.txt"
