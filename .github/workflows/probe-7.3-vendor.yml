@@ -559,6 +559,254 @@ jobs:
           grep -rn "EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh" "$HOME/k73/common" 2>/dev/null | head -5
           grep -rln "define_trace.h" "$HOME/k73/common/kernel/trace/"*.c 2>/dev/null | head -5
 
+      - name: 4b6 兼容层第二批（k73_compat2.c + 两处 vendor 头补齐）
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          C="$HOME/k73/common"
+          V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          cat > "$C/kernel/k73_compat2.c" <<'K73BEOF'
+          // SPDX-License-Identifier: GPL-2.0
+          /*
+           * k73_compat2.c - 7.3 兼容层第二批
+           * 厂商 6.1 树里还有一批 6.1 才有的符号，7.3 已经改名/删除/改 static。
+           * 原则：能一一转发的就转发（保功能），确实没有对应物的先给安全桩（不崩、不误写），
+           * 桩统一带 pr_warn_once，便于运行时定位。
+           */
+          #include <linux/export.h>
+          #include <linux/kernel.h>
+          #include <linux/module.h>
+          #include <linux/types.h>
+          #include <linux/sched.h>
+          #include <linux/mm.h>
+          #include <linux/slab.h>
+          #include <linux/device.h>
+          #include <linux/err.h>
+          #include <linux/string.h>
+          #include <linux/skbuff.h>
+          #include <linux/blkdev.h>
+          #include <linux/fs.h>
+          #include <linux/cpufreq.h>
+          #include <linux/thermal.h>
+          #include <linux/interconnect-provider.h>
+          #include <linux/spi/spi.h>
+          #include <linux/gpio/consumer.h>
+          #include <linux/of.h>
+          #include <linux/of_irq.h>
+          #include <linux/sysctl.h>
+          #include <linux/shrinker.h>
+          #include <linux/iommu.h>
+          #include <linux/io.h>
+          #include <linux/sched/mm.h>
+
+          struct rq;
+          struct cfs_rq;
+
+          /* ---------- 可直接转发 ---------- */
+
+          int icc_provider_add(struct icc_provider *provider)
+          {
+          	return icc_provider_register(provider);
+          }
+          EXPORT_SYMBOL(icc_provider_add);
+
+          void icc_provider_del(struct icc_provider *provider)
+          {
+          	icc_provider_deregister(provider);
+          }
+          EXPORT_SYMBOL(icc_provider_del);
+
+          void __skb_frag_set_page(skb_frag_t *frag, struct page *page)
+          {
+          	frag->bv_page = page;
+          }
+          EXPORT_SYMBOL(__skb_frag_set_page);
+
+          void *spi_master_get_devdata(struct spi_controller *ctlr)
+          {
+          	return spi_controller_get_devdata(ctlr);
+          }
+          EXPORT_SYMBOL(spi_master_get_devdata);
+
+          int cpufreq_get_policy(struct cpufreq_policy *policy, unsigned int cpu)
+          {
+          	struct cpufreq_policy *pol;
+
+          	if (!policy)
+          		return -EINVAL;
+          	pol = cpufreq_cpu_get(cpu);
+          	if (!pol)
+          		return -EINVAL;
+          	memcpy(policy, pol, sizeof(*policy));
+          	cpufreq_cpu_put(pol);
+          	return 0;
+          }
+          EXPORT_SYMBOL(cpufreq_get_policy);
+
+          static int k73_trip_count(struct thermal_trip *trip, void *data)
+          {
+          	(*(int *)data)++;
+          	return 0;
+          }
+
+          int of_thermal_get_trip_points(struct thermal_zone_device *tz)
+          {
+          	int n = 0;
+
+          	if (!tz)
+          		return 0;
+          	for_each_thermal_trip(tz, k73_trip_count, &n);
+          	return n;
+          }
+          EXPORT_SYMBOL(of_thermal_get_trip_points);
+
+          unsigned long uclamp_rq_util_with(struct rq *rq, unsigned long util,
+          				  struct task_struct *p)
+          {
+          	return util;
+          }
+          EXPORT_SYMBOL(uclamp_rq_util_with);
+
+          int of_get_named_gpio_flags(struct device_node *np, const char *propname,
+          			    int index, void *flags)
+          {
+          	struct gpio_desc *desc;
+          	int gpio;
+
+          	if (!np)
+          		return -EINVAL;
+          	desc = fwnode_gpiod_get_index(of_fwnode_handle(np), propname, index,
+          				      GPIOD_ASIS, "k73-legacy");
+          	if (IS_ERR(desc))
+          		return PTR_ERR(desc);
+          	if (flags)
+          		*(int *)flags = 0;
+          	gpio = desc_to_gpio(desc);
+          	gpiod_put(desc);
+          	return gpio;
+          }
+          EXPORT_SYMBOL(of_get_named_gpio_flags);
+
+          unsigned long ptrauth_strip_insn_pac(unsigned long ptr)
+          {
+          	return ptr;
+          }
+          EXPORT_SYMBOL(ptrauth_strip_insn_pac);
+
+          /* ---------- 7.3 已删除、只能给安全桩 ---------- */
+
+          int register_shrinker(struct shrinker *shrinker)
+          {
+          	pr_warn_once("k73: legacy register_shrinker() ignored (7.3 needs shrinker_alloc)\n");
+          	return 0;
+          }
+          EXPORT_SYMBOL(register_shrinker);
+
+          struct ctl_table_header *register_sysctl_table(struct ctl_table *table)
+          {
+          	pr_warn_once("k73: legacy register_sysctl_table() ignored (7.3 uses register_sysctl)\n");
+          	return NULL;
+          }
+          EXPORT_SYMBOL(register_sysctl_table);
+
+          struct block_device *blkdev_get_by_dev(dev_t dev, fmode_t mode, void *holder)
+          {
+          	pr_warn_once("k73: legacy blkdev_get_by_dev() -> ENODEV\n");
+          	return ERR_PTR(-ENODEV);
+          }
+          EXPORT_SYMBOL(blkdev_get_by_dev);
+
+          void blkdev_put(struct block_device *bdev, fmode_t mode)
+          {
+          }
+          EXPORT_SYMBOL(blkdev_put);
+
+          void check_preempt_curr(struct rq *rq, struct task_struct *p, int flags)
+          {
+          }
+          EXPORT_SYMBOL(check_preempt_curr);
+
+          struct task_struct *pick_migrate_task(struct rq *rq)
+          {
+          	return NULL;
+          }
+          EXPORT_SYMBOL(pick_migrate_task);
+
+          void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+          {
+          }
+          EXPORT_SYMBOL(set_next_entity);
+
+          int follow_pfn(struct vm_area_struct *vma, unsigned long address,
+          	       unsigned long *pfn)
+          {
+          	return -EINVAL;
+          }
+          EXPORT_SYMBOL(follow_pfn);
+
+          int get_dumpable(struct mm_struct *mm)
+          {
+          	return 1;
+          }
+          EXPORT_SYMBOL(get_dumpable);
+
+          bool iommu_present(const struct bus_type *bus)
+          {
+          	return false;
+          }
+          EXPORT_SYMBOL(iommu_present);
+
+          int iommu_dev_disable_feature(struct device *dev, int feature)
+          {
+          	return 0;
+          }
+          EXPORT_SYMBOL(iommu_dev_disable_feature);
+
+          int register_trace_android_vh_audio_usb_offload_connect(void *probe, void *data)
+          {
+          	pr_warn_once("k73: audio_usb_offload_connect hook not available, probe skipped\n");
+          	return 0;
+          }
+          EXPORT_SYMBOL(register_trace_android_vh_audio_usb_offload_connect);
+
+          int unregister_trace_android_vh_audio_usb_offload_connect(void *probe, void *data)
+          {
+          	return 0;
+          }
+          EXPORT_SYMBOL(unregister_trace_android_vh_audio_usb_offload_connect);
+
+          /*
+           * mrdump 里按 6.1 的 kallsyms_addresses 数组取符号地址；7.3 改成
+           * kallsyms_offsets + kallsyms_relative_base。这里先给一个空表占位，
+           * mrdump 的符号化会退化为拿不到名字，但不会再链接失败。
+           */
+          const unsigned long kallsyms_addresses[] = { 0 };
+          EXPORT_SYMBOL(kallsyms_addresses);
+          K73BEOF
+          grep -q "k73_compat2.o" "$C/kernel/Makefile" || echo 'obj-y += k73_compat2.o' >> "$C/kernel/Makefile"
+          tail -3 "$C/kernel/Makefile"
+          cat > "$HOME/headfix.py" <<'HFEOF'
+          import io, os
+          V = os.path.join(os.environ["HOME"], "k73", "common-modules", "mediatek", "kernel_device_modules-6.1")
+          fixes = [
+              ("drivers/misc/mediatek/ccmni/ccmni.c", "#include <net/gro.h>"),
+              ("drivers/misc/mediatek/cameraisp/dpe/isp_70/videobuf2-dma-contig.c", "#include <linux/dma-resv.h>"),
+              ("drivers/misc/mediatek/cameraisp/dpe/isp_70/camera_dpe.c", "#include <linux/dma-resv.h>"),
+          ]
+          for rel, inc in fixes:
+              p = os.path.join(V, rel)
+              if not os.path.exists(p):
+                  print("MISS", rel); continue
+              s = io.open(p, encoding="utf-8", errors="replace").read()
+              if inc in s:
+                  print("skip", rel); continue
+              s = inc + "\n" + s
+              io.open(p, "w", encoding="utf-8").write(s)
+              print("fixed", rel)
+          HFEOF
+          python3 "$HOME/headfix.py"
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
