@@ -1261,6 +1261,91 @@ jobs:
           ls -l "$D/page_pool.c" "$D/page_pool.h"
           grep -n "page_pool.o" "$D/Makefile"
 
+      - name: 4b9 阶段2.5-3：modpost 收口（去掉与 7.3 重复的厂商 clk/pinctrl/ffa 模块 + 补导出 8 个未导出核心符号）
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          cat > "$HOME/modpost_fix.py" <<'MPF'
+          import io, os, re
+
+          HOME = os.environ["HOME"]
+          V = os.path.join(HOME, "k73", "common-modules", "mediatek", "kernel_device_modules-6.1")
+          C = os.path.join(HOME, "k73", "common")
+
+          def patch_mk(path, pats):
+              p = os.path.join(V, path)
+              lines = io.open(p, encoding="utf-8", errors="replace").read().split("\n")
+              out, hit = [], []
+              for l in lines:
+                  s = l.strip()
+                  done = False
+                  for pat in pats:
+                      if s == pat:
+                          out.append("# k73-disabled(vmlinux 7.3 已提供同名实现): " + l)
+                          hit.append(pat)
+                          done = True
+                          break
+                  if not done:
+                      out.append(l)
+              io.open(p, "w", encoding="utf-8").write("\n".join(out))
+              print("%-46s 注释掉 %d 行 %s" % (path, len(hit), hit))
+
+          patch_mk("drivers/clk/mediatek/Makefile",
+                   ["obj-$(CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK) += clk-common.o"])
+          patch_mk("drivers/pinctrl/mediatek/Makefile",
+                   ["obj-m += pinctrl-mtk-v2.o"])
+          patch_mk("drivers/misc/mediatek/trusted_mem/Makefile",
+                   ["obj-m += tmem_ffa.o", "obj-m += ffa_v10.o"])
+
+          # ---- 补导出：7.3 定义了但没 EXPORT 的核心符号 ----
+          add = """
+
+          /* ===== 阶段2.5-3（modpost 收口）：7.3 内核里已定义、但没有 EXPORT_SYMBOL 的核心符号，
+           * 由本文件（编进 vmlinux）补上 ksymtab 条目，供厂商模块解析。
+           * 只补导出，不改变任何实现。
+           */
+
+          extern phys_addr_t memblock_end_of_DRAM(void);
+          EXPORT_SYMBOL(memblock_end_of_DRAM);
+
+          extern void iommu_fwspec_free(struct device *dev);
+          EXPORT_SYMBOL(iommu_fwspec_free);
+
+          struct cpuidle_driver;
+          extern void cpuidle_driver_state_disabled(struct cpuidle_driver *drv, int idx,
+          					  bool disable);
+          EXPORT_SYMBOL(cpuidle_driver_state_disabled);
+
+          /* xhci debug-capability（厂商 xhci-mtk-hcd-v2 用到；参数用 void* 只为取符号，实现仍是 7.3 原函数） */
+          extern int xhci_create_dbc_dev(void *xhci);
+          extern void xhci_remove_dbc_dev(void *xhci);
+          extern int xhci_dbc_suspend(void *xhci);
+          extern int xhci_dbc_resume(void *xhci);
+          EXPORT_SYMBOL(xhci_create_dbc_dev);
+          EXPORT_SYMBOL(xhci_remove_dbc_dev);
+          EXPORT_SYMBOL(xhci_dbc_suspend);
+          EXPORT_SYMBOL(xhci_dbc_resume);
+
+          /* mrdump 取内核起始地址 */
+          extern char _text[];
+          EXPORT_SYMBOL(_text);
+          """
+
+          p = os.path.join(C, "kernel", "k73_compat3.c")
+          s = io.open(p, encoding="utf-8").read()
+          if "阶段2.5-3（modpost 收口）" not in s:
+              s = s.rstrip("\n") + add
+              io.open(p, "w", encoding="utf-8").write(s)
+              print("k73_compat3.c 已追加 8 个补导出")
+          else:
+              print("k73_compat3.c 已有补导出段，跳过")
+          MPF
+          python3 "$HOME/modpost_fix.py" || true
+          V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          grep -n "k73-disabled" "$V/drivers/clk/mediatek/Makefile" "$V/drivers/pinctrl/mediatek/Makefile" "$V/drivers/misc/mediatek/trusted_mem/Makefile"
+          grep -n "memblock_end_of_DRAM\|iommu_fwspec_free\|xhci_create_dbc_dev\|_text" "$HOME/k73/common/kernel/k73_compat3.c"
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
