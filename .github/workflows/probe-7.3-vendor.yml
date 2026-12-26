@@ -1346,6 +1346,82 @@ jobs:
           grep -n "k73-disabled" "$V/drivers/clk/mediatek/Makefile" "$V/drivers/pinctrl/mediatek/Makefile" "$V/drivers/misc/mediatek/trusted_mem/Makefile"
           grep -n "memblock_end_of_DRAM\|iommu_fwspec_free\|xhci_create_dbc_dev\|_text" "$HOME/k73/common/kernel/k73_compat3.c"
 
+      - name: 4b10 阶段2.5-4：trusted_mem 改模块 + 恢复 clk/pinctrl 厂商模块并去掉与 vmlinux 重复的 45 条导出
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          cat > "$HOME/modpost_fix2.py" <<'MF2'
+          import io, os, re
+
+          HOME = os.environ["HOME"]
+          V = os.path.join(HOME, "k73", "common-modules", "mediatek", "kernel_device_modules-6.1")
+
+          CLK = """mtk_alloc_clk_data mtk_free_clk_data mtk_clk_register_fixed_clks mtk_clk_register_factors
+          mtk_clk_register_gates mtk_clk_register_composites mtk_clk_register_dividers mtk_clk_simple_probe
+          mtk_clk_register_plls mtk_clk_gate_ops_setclr mtk_clk_gate_ops_setclr_inv mtk_clk_gate_ops_no_setclr
+          mtk_clk_gate_ops_no_setclr_inv mtk_mux_clr_set_upd_ops mtk_mux_gate_clr_set_upd_ops mtk_clk_register_muxes""".split()
+
+          PIN = """mtk_hw_set_value mtk_hw_get_value mtk_is_virt_gpio mtk_build_eint
+          mtk_pinconf_bias_disable_set mtk_pinconf_bias_disable_get mtk_pinconf_bias_set mtk_pinconf_bias_get
+          mtk_pinconf_bias_disable_set_rev1 mtk_pinconf_bias_disable_get_rev1 mtk_pinconf_bias_set_rev1 mtk_pinconf_bias_get_rev1
+          mtk_pinconf_bias_set_combo mtk_pinconf_bias_get_combo mtk_pinconf_drive_set mtk_pinconf_drive_get
+          mtk_pinconf_drive_set_rev1 mtk_pinconf_drive_get_rev1 mtk_pinconf_drive_set_raw mtk_pinconf_drive_get_raw
+          mtk_pinconf_adv_pull_set mtk_pinconf_adv_pull_get mtk_pinconf_adv_drive_set mtk_pinconf_adv_drive_get
+          mtk_pinconf_adv_drive_set_raw mtk_pinconf_adv_drive_get_raw mtk_pctrl_show_one_pin
+          mtk_paris_pinctrl_probe mtk_paris_pinctrl_pm_ops""".split()
+
+          def uncomment(path, keep_disabled=()):
+              p = os.path.join(V, path)
+              lines = io.open(p, encoding="utf-8", errors="replace").read().split("\n")
+              out, n = [], 0
+              for l in lines:
+                  if l.startswith("# k73-disabled(vmlinux 7.3 已提供同名实现): "):
+                      inner = l.split(": ", 1)[1]
+                      if any(k in inner for k in keep_disabled):
+                          out.append(l)
+                          continue
+                      out.append(inner)
+                      n += 1
+                  else:
+                      out.append(l)
+              io.open(p, "w", encoding="utf-8").write("\n".join(out))
+              print("restore %-44s +%d 行" % (path, n))
+
+          uncomment("drivers/clk/mediatek/Makefile")
+          uncomment("drivers/pinctrl/mediatek/Makefile")
+          uncomment("drivers/misc/mediatek/trusted_mem/Makefile",
+                    keep_disabled=("tmem_ffa.o", "ffa_v10.o"))
+
+          def strip_exports(sub, syms):
+              d = os.path.join(V, sub)
+              pat = re.compile(r"^\s*EXPORT_SYMBOL(?:_GPL)?\s*\(\s*(\w+)\s*\)\s*;")
+              total = 0
+              for root, _, files in os.walk(d):
+                  for f in files:
+                      if not f.endswith(".c"):
+                          continue
+                      fp = os.path.join(root, f)
+                      s = io.open(fp, encoding="utf-8", errors="replace").read()
+                      out, hit = [], 0
+                      for l in s.split("\n"):
+                          m = pat.match(l)
+                          if m and m.group(1) in syms:
+                              out.append("/* k73: 重复导出，改用 vmlinux(7.3) 的 ksymtab */ " + l)
+                              hit += 1
+                          else:
+                              out.append(l)
+                      if hit:
+                          io.open(fp, "w", encoding="utf-8").write("\n".join(out))
+                          print("  strip %-52s %d 条" % (os.path.relpath(fp, V), hit))
+                          total += hit
+              print("strip_exports %s 共 %d 条" % (sub, total))
+
+          strip_exports("drivers/clk/mediatek", set(CLK))
+          strip_exports("drivers/pinctrl/mediatek", set(PIN))
+          MF2
+          python3 "$HOME/modpost_fix2.py" || true
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
@@ -1798,7 +1874,7 @@ jobs:
           #     iommu_ops.pgsize_bitmap / IOMMU_DEV_FEAT_*），在 7.3 上单文件 21 条 error。
           #     显示/存储走的是另一套 mtk_iommu（CONFIG_MTK_IOMMU，内置），
           #     所以先摘掉这份模块、保开机链路，等 DTS 阶段再决定要不要按 7.3 API 移植。
-          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_MKP is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_PMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_LMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_MPAM_MON is not set\n# CONFIG_DMABUF_HEAPS_MTK_MM is not set\nCONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=y\n# CONFIG_SCSI_UFS_MEDIATEK_DBG is not set\nCONFIG_SECTION_MISMATCH_WARN_ONLY=y\nCONFIG_ANDROID_VENDOR_HOOKS=y\n' > "$HOME/mgk_builtin.frag"
+          printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_MKP is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_PMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_LMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_MPAM_MON is not set\n# CONFIG_DMABUF_HEAPS_MTK_MM is not set\nCONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=m\n# CONFIG_SCSI_UFS_MEDIATEK_DBG is not set\nCONFIG_SECTION_MISMATCH_WARN_ONLY=y\nCONFIG_ANDROID_VENDOR_HOOKS=y\n' > "$HOME/mgk_builtin.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
