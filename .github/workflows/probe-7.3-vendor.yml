@@ -271,6 +271,32 @@ jobs:
           wc -l "$HOME/metrics_src3.txt"
 
 
+      - name: 4b4 第四轮取证：剩余 33 个标准符号的现状 + vendor hook 清单
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          { C="$HOME/k73/common"
+          echo "===== 逐个缺失符号：在 include/ 与 arch/arm64 里的现状 ====="
+          for n in o f _ g e t _ n a m e d _ g p i o _ f l a g s   s p i _ m a s t e r _ g e t _ d e v d a t a   i c c _ p r o v i d e r _ a d d   i c c _ p r o v i d e r _ d e l   n a p i _ g r o _ f l u s h   _ _ s k b _ f r a g _ s e t _ p a g e   d m a _ r e s v _ l o c k   d m a _ b u f _ g e t _ e a c h   b l k d e v _ g e t _ b y _ d e v   b l k d e v _ p u t   f o l l o w _ p f n   g e t _ d u m p a b l e   r e g i s t e r _ s y s c t l _ t a b l e   r e g i s t e r _ s h r i n k e r   o f _ t h e r m a l _ g e t _ t r i p _ p o i n t s   c p u f r e q _ g e t _ p o l i c y   c p u m a s k _ c o m p l e m e n t   p t r a u t h _ s t r i p _ i n s n _ p a c   s e t _ n e x t _ e n t i t y   p i c k _ m i g r a t e _ t a s k   c h e c k _ p r e e m p t _ c u r r   u c l a m p _ r q _ u t i l _ w i t h   i o m m u _ p r e s e n t   i o m m u _ d e v _ d i s a b l e _ f e a t u r e   k a l l s y m s _ a d d r e s s e s   i s _ m c q _ e n a b l e d   m d p _ d p c _ r e g i s t e r   s s m r _ o n l i n e   t r a c e _ u f s _ m t k _ c l k _ s c a l e   n r _ i p i _ g e t   i p i _ d e s c _ g e t   d m a b u f _ t o _ s e c u r e _ h a n d l e   t r u s t e d _ m e m _ a p i _ q u e r y _ p a; do
+            echo "---- $n"
+            grep -rn "\\b$n\\b" "$C/include" "$C/arch/arm64/include" 2>/dev/null | head -3
+          done
+          echo "===== 这些符号在整棵树 .c 里的定义处 ====="
+          for n in icc_provider_add icc_provider_del napi_gro_flush __skb_frag_set_page follow_pfn get_dumpable register_shrinker of_thermal_get_trip_points cpufreq_get_policy dma_buf_get_each blkdev_get_by_dev set_next_entity check_preempt_curr pick_migrate_task; do
+            echo "---- $n"
+            grep -rn "\\b$n\\b" "$C" --include=*.c 2>/dev/null | head -3
+          done
+          echo "===== vendor hook 清单：hook 头文件与目标 hook 是否存在 ====="
+          ls "$C/include/trace/hooks/" 2>/dev/null | head -40
+          for h in replace_next_task_fair find_new_ilb find_energy_efficient_cpu find_busiest_group check_preempt_wakeup sched_pelt_multiplier dump_throttled_rt_tasks check_uninterrupt_tasks audio_usb_offload_connect; do
+            printf "%-38s hook_hits=%s\n" "$h" "$(grep -rl "$h" "$C/include/trace/hooks/" 2>/dev/null | wc -l)"
+          done
+          } > "$HOME/metrics_src4.txt" 2>&1
+          cp -v "$HOME/metrics_src4.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
+          wc -l "$HOME/metrics_src4.txt"
+
+
       - name: 4b2 写入 7.3 兼容层 k73_compat.c（alarm_start* / register_syscore_ops）
         if: always()
         continue-on-error: true
