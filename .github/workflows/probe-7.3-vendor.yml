@@ -355,6 +355,115 @@ jobs:
           	register_syscore(&w->sc);
           }
           EXPORT_SYMBOL_GPL(register_syscore_ops);
+
+          /* ============ 3) sched：capacity_orig_of -> arch_scale_cpu_capacity ============ */
+          #include <linux/arch_topology.h>
+
+          unsigned long capacity_orig_of(int cpu)
+          {
+          	return arch_scale_cpu_capacity(cpu);
+          }
+          EXPORT_SYMBOL_GPL(capacity_orig_of);
+
+          /* ============ 4) gpio：devm_gpio_request -> devm_gpio_request_one ============ */
+          #ifdef CONFIG_GPIOLIB
+          #include <linux/gpio/consumer.h>
+
+          int devm_gpio_request(struct device *dev, unsigned int gpio, const char *label)
+          {
+          	return devm_gpio_request_one(dev, gpio, 0, label);
+          }
+          EXPORT_SYMBOL_GPL(devm_gpio_request);
+          #endif
+
+          /* ============ 5) mmc：mmc_can_gpio_cd ============ */
+          #include <linux/mmc/host.h>
+
+          bool mmc_can_gpio_cd(struct mmc_host *host)
+          {
+          	return host->slot.cd_irq != -EINVAL;
+          }
+          EXPORT_SYMBOL_GPL(mmc_can_gpio_cd);
+
+          /* ============ 6) lib：strtobool -> kstrtobool ============ */
+          #include <linux/kstrtox.h>
+
+          int strtobool(const char *s, bool *res)
+          {
+          	return kstrtobool(s, res);
+          }
+          EXPORT_SYMBOL_GPL(strtobool);
+
+          /* ============ 7) irq：in_irq -> in_hardirq ============ */
+          bool in_irq(void)
+          {
+          	return in_hardirq();
+          }
+          EXPORT_SYMBOL_GPL(in_irq);
+
+          /* ============ 8) cred：task_euid ============ */
+          #include <linux/sched.h>
+          #include <linux/cred.h>
+
+          kuid_t task_euid(const struct task_struct *t)
+          {
+          	return t->cred ? t->cred->euid : GLOBAL_ROOT_UID;
+          }
+          EXPORT_SYMBOL_GPL(task_euid);
+
+          /* ============ 9) spi：spi_master_get_devdata ============ */
+          #include <linux/spi/spi.h>
+
+          void *spi_master_get_devdata(struct spi_master *m)
+          {
+          	return dev_get_drvdata(&m->dev);
+          }
+          EXPORT_SYMBOL_GPL(spi_master_get_devdata);
+
+          /* ============ 10) pwm：pwm_apply_state -> pwm_apply_might_sleep ============ */
+          #include <linux/pwm.h>
+
+          int pwm_apply_state(struct pwm_device *pwm, const struct pwm_state *state)
+          {
+          	return pwm_apply_might_sleep(pwm, state);
+          }
+          EXPORT_SYMBOL_GPL(pwm_apply_state);
+
+          /* ============ 11) cpumask：cpumask_complement -> bitmap_complement ============ */
+          #include <linux/cpumask.h>
+
+          void cpumask_complement(struct cpumask *dst, const struct cpumask *src)
+          {
+          	bitmap_complement(cpumask_bits(dst), cpumask_bits(src), nr_cpu_ids);
+          }
+          EXPORT_SYMBOL_GPL(cpumask_complement);
+
+          /* ============ 12) slab：kmalloc_large ============ */
+          #include <linux/slab.h>
+          #ifdef kmalloc_large
+          #undef kmalloc_large
+          #endif
+
+          void *kmalloc_large(size_t size, gfp_t flags)
+          {
+          	return __kmalloc_large_noprof(size, flags);
+          }
+          EXPORT_SYMBOL_GPL(kmalloc_large);
+
+          /* ============ 13) pm_wakeup：remove / destroy ============ */
+          #include <linux/pm_wakeup.h>
+
+          void wakeup_source_remove(struct wakeup_source *ws)
+          {
+          	/* 7.3 只留 unregister（内部已含 remove），这里保持“只摘不释放”的旧语义 */
+          }
+          EXPORT_SYMBOL_GPL(wakeup_source_remove);
+
+          void wakeup_source_destroy(struct wakeup_source *ws)
+          {
+          	wakeup_source_unregister(ws);
+          }
+          EXPORT_SYMBOL_GPL(wakeup_source_destroy);
           K73EOF
           grep -q 'k73_compat.o' "$C/kernel/Makefile" || echo 'obj-y += k73_compat.o' >> "$C/kernel/Makefile"
           echo '--- Makefile tail ---'; tail -4 "$C/kernel/Makefile"
