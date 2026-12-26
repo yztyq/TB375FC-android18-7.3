@@ -1423,6 +1423,161 @@ jobs:
           python3 "$HOME/modpost_fix2.py" || true
           V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
           grep -c "k73-dup-export-off" "$V/drivers/clk/mediatek"/*.c "$V/drivers/pinctrl/mediatek"/*.c | grep -v ":0" || true
+      - name: 4b11 阶段2.5-5：组4 mtk-wp（blkdev 真转发）+ aw883xx 音频 codec 注册真回补
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          cat > "$HOME/backfill_25.py" <<'BF25'
+          import io, os, re
+
+          HOME = os.environ["HOME"]
+          C = os.path.join(HOME, "k73", "common")
+          V = os.path.join(HOME, "k73", "common-modules", "mediatek", "kernel_device_modules-6.1")
+
+          # ---------- 1. 组4 mtk-wp：blkdev_get_by_dev / blkdev_put 真转发 ----------
+          p2 = os.path.join(C, "kernel", "k73_compat2.c")
+          s = io.open(p2, encoding="utf-8").read()
+
+          old_blk = """struct block_device *blkdev_get_by_dev(dev_t dev, fmode_t mode, void *holder)
+          {
+          	pr_warn_once("k73: legacy blkdev_get_by_dev() -> ENODEV\\n");
+          	return ERR_PTR(-ENODEV);
+          }
+          EXPORT_SYMBOL(blkdev_get_by_dev);
+
+          void blkdev_put(struct block_device *bdev, fmode_t mode)
+          {
+          }
+          EXPORT_SYMBOL(blkdev_put);"""
+
+          new_blk = """/* ---- 组4 mtk-wp 真回补：7.3 把 blkdev_get_by_dev() 拆成
+           * bdev_file_open_by_dev() + file_bdev()。这里按「打开时登记 bdev->file，
+           * 关闭时 fput」的方式真转发，恢复厂商写保护（mtk-wp）功能。 ---- */
+          struct k73_bdev_map {
+          	struct block_device *bdev;
+          	struct file *file;
+          	struct list_head node;
+          };
+
+          static LIST_HEAD(k73_bdev_maps);
+          static DEFINE_MUTEX(k73_bdev_map_lock);
+
+          struct block_device *blkdev_get_by_dev(dev_t dev, fmode_t mode, void *holder)
+          {
+          	struct block_device *bdev;
+          	struct k73_bdev_map *m;
+          	struct file *f;
+
+          	f = bdev_file_open_by_dev(dev, mode, holder, NULL);
+          	if (IS_ERR(f))
+          		return ERR_CAST(f);
+
+          	m = kmalloc(sizeof(*m), GFP_KERNEL);
+          	if (!m) {
+          		fput(f);
+          		return ERR_PTR(-ENOMEM);
+          	}
+          	bdev = file_bdev(f);
+          	m->bdev = bdev;
+          	m->file = f;
+
+          	mutex_lock(&k73_bdev_map_lock);
+          	list_add(&m->node, &k73_bdev_maps);
+          	mutex_unlock(&k73_bdev_map_lock);
+
+          	return bdev;
+          }
+          EXPORT_SYMBOL(blkdev_get_by_dev);
+
+          void blkdev_put(struct block_device *bdev, fmode_t mode)
+          {
+          	struct k73_bdev_map *m, *tmp;
+
+          	if (IS_ERR_OR_NULL(bdev))
+          		return;
+
+          	mutex_lock(&k73_bdev_map_lock);
+          	list_for_each_entry_safe(m, tmp, &k73_bdev_maps, node) {
+          		if (m->bdev == bdev) {
+          			list_del(&m->node);
+          			mutex_unlock(&k73_bdev_map_lock);
+          			fput(m->file);
+          			kfree(m);
+          			return;
+          		}
+          	}
+          	mutex_unlock(&k73_bdev_map_lock);
+          	pr_warn_once("k73: blkdev_put() on untracked bdev\\n");
+          }
+          EXPORT_SYMBOL(blkdev_put);"""
+
+          if old_blk in s:
+              s = s.replace(old_blk, new_blk)
+              print("组4 blkdev：桩已换成真转发")
+          elif "k73_bdev_maps" in s:
+              print("组4 blkdev：已是真转发，跳过")
+          else:
+              print("!! 组4 blkdev：没找到桩原文，未改动")
+
+          # ---------- 2. aw883xx 的 ASoC 真符号 ----------
+          add_asoc = """
+          /* ---- ASoC 真回补：7.3 把 snd_soc_register_component 改成 _Generic 宏（符号消失），
+           * 厂商 aw883xx 用函数指针赋值的方式引用它（宏不展开），这里给回真符号，
+           * 转调 7.3 的 snd_soc_register_component_d() / snd_soc_unregister_component_by_driver() ---- */
+          struct snd_soc_component_driver;
+          struct snd_soc_dai_driver;
+
+          extern int snd_soc_register_component_d(struct device *dev,
+          		const struct snd_soc_component_driver *cmpnt_drv,
+          		struct snd_soc_dai_driver *dai_drv, int num_dai);
+          extern void snd_soc_unregister_component_by_driver(struct device *dev,
+          		const struct snd_soc_component_driver *cmpnt_drv);
+
+          int snd_soc_register_component(struct device *dev,
+          		const struct snd_soc_component_driver *cmpnt_drv,
+          		struct snd_soc_dai_driver *dai_drv, int num_dai)
+          {
+          	return snd_soc_register_component_d(dev, cmpnt_drv, dai_drv, num_dai);
+          }
+          EXPORT_SYMBOL_GPL(snd_soc_register_component);
+
+          void snd_soc_unregister_component(struct device *dev)
+          {
+          	snd_soc_unregister_component_by_driver(dev, NULL);
+          }
+          EXPORT_SYMBOL_GPL(snd_soc_unregister_component);
+          """
+          if "snd_soc_register_component_d" not in s:
+              s = s.rstrip("\n") + add_asoc
+              print("ASoC：已补回 register/unregister_component 真符号")
+          else:
+              print("ASoC：已存在，跳过")
+
+          io.open(p2, "w", encoding="utf-8").write(s)
+
+          # ---------- 3. 把 aw883xx 里被置 NULL 的 codec 注册回调改回真函数 ----------
+          n_fix = 0
+          for root, _, files in os.walk(V):
+              if "aw883" not in root:
+                  continue
+              for f in files:
+                  if not f.endswith(".c"):
+                      continue
+                  fp = os.path.join(root, f)
+                  t = io.open(fp, encoding="utf-8", errors="replace").read()
+                  if ".register_codec = NULL," not in t and ".unregister_codec = NULL," not in t:
+                      continue
+                  t = t.replace(".register_codec = NULL,", ".register_codec = snd_soc_register_component,")
+                  t = t.replace(".unregister_codec = NULL,", ".unregister_codec = snd_soc_unregister_component,")
+                  io.open(fp, "w", encoding="utf-8").write(t)
+                  print("aw883xx 回调恢复: %s" % os.path.relpath(fp, V))
+                  n_fix += 1
+          print("aw883xx 文件数: %d" % n_fix)
+          BF25
+          python3 "$HOME/backfill_25.py" || true
+          grep -n "k73_bdev_maps\|snd_soc_register_component_d" "$HOME/k73/common/kernel/k73_compat2.c" | head -5
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
