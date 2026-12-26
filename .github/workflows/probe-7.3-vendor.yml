@@ -1423,7 +1423,7 @@ jobs:
           python3 "$HOME/modpost_fix2.py" || true
           V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
           grep -c "k73-dup-export-off" "$V/drivers/clk/mediatek"/*.c "$V/drivers/pinctrl/mediatek"/*.c | grep -v ":0" || true
-      - name: 4b11 阶段2.5-5：组4 mtk-wp（blkdev 真转发）+ aw883xx 音频 codec 注册真回补
+      - name: 4b11 阶段2.5-5：组4 mtk-wp（blkdev 真转发）+ aw883xx 用 7.3 的 _d/_by_driver 包装恢复 codec 注册
         if: always()
         continue-on-error: true
         run: |
@@ -1556,7 +1556,25 @@ jobs:
 
           io.open(p2, "w", encoding="utf-8").write(s)
 
-          # ---------- 3. 把 aw883xx 里被置 NULL 的 codec 注册回调改回真函数 ----------
+          # ---------- 3. aw883xx：7.3 的 snd_soc_register_component 是 _Generic 宏，不能当函数指针用，
+          #                改为在 aw883xx.c 内部插两个静态包装，转调 7.3 的 _d / _by_driver 版本 ----------
+          WRAP = """/* k73: 7.3 把 snd_soc_register_component 改成 _Generic 宏，无法取地址当函数指针，
+           * 这里用两个静态包装转调 7.3 的 snd_soc_register_component_d() /
+           * snd_soc_unregister_component_by_driver()，恢复外放功放的 codec 注册。 */
+          static int k73_aw_soc_register_component(struct device *dev,
+          		const struct snd_soc_component_driver *cmpnt_drv,
+          		struct snd_soc_dai_driver *dai_drv, int num_dai)
+          {
+          	return snd_soc_register_component_d(dev, cmpnt_drv, dai_drv, num_dai);
+          }
+
+          static void k73_aw_soc_unregister_component(struct device *dev)
+          {
+          	snd_soc_unregister_component_by_driver(dev, NULL);
+          }
+
+          """
+          ANCHOR = "static struct aw_componet_codec_ops aw_componet_codec_ops = {"
           n_fix = 0
           for root, _, files in os.walk(V):
               if "aw883" not in root:
@@ -1566,18 +1584,24 @@ jobs:
                       continue
                   fp = os.path.join(root, f)
                   t = io.open(fp, encoding="utf-8", errors="replace").read()
-                  if ".register_codec = NULL," not in t and ".unregister_codec = NULL," not in t:
+                  if ANCHOR not in t:
                       continue
-                  t = t.replace(".register_codec = NULL,", ".register_codec = snd_soc_register_component,")
-                  t = t.replace(".unregister_codec = NULL,", ".unregister_codec = snd_soc_unregister_component,")
-                  io.open(fp, "w", encoding="utf-8").write(t)
-                  print("aw883xx 回调恢复: %s" % os.path.relpath(fp, V))
-                  n_fix += 1
+                  changed = False
+                  if ".register_codec = NULL," in t or ".unregister_codec = NULL," in t:
+                      t = t.replace(".register_codec = NULL,", ".register_codec = k73_aw_soc_register_component,")
+                      t = t.replace(".unregister_codec = NULL,", ".unregister_codec = k73_aw_soc_unregister_component,")
+                      changed = True
+                  if "k73_aw_soc_register_component(struct" not in t:
+                      t = t.replace(ANCHOR, WRAP + ANCHOR, 1)
+                      changed = True
+                  if changed:
+                      io.open(fp, "w", encoding="utf-8").write(t)
+                      print("aw883xx 包装已插入: %s" % os.path.relpath(fp, V))
+                      n_fix += 1
           print("aw883xx 文件数: %d" % n_fix)
           BF25
           python3 "$HOME/backfill_25.py" || true
-          grep -n "k73_bdev_maps\|snd_soc_register_component_d" "$HOME/k73/common/kernel/k73_compat2.c" | head -5
-
+          grep -n "k73_bdev_maps" "$HOME/k73/common/kernel/k73_compat2.c" | head -3
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
