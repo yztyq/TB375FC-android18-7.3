@@ -486,6 +486,79 @@ jobs:
           echo '--- Makefile tail ---'; tail -4 "$C/kernel/Makefile"
           echo '--- compat head ---'; head -12 "$C/kernel/k73_compat.c"
 
+      - name: 4b5 补 7.3 缺失的 10 个 sched/audio vendor hook 声明
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          cat > "$HOME/hooks_patch.py" <<'PYEOF'
+          import os, io
+          C = os.path.join(os.environ.get("HOME", ""), "k73", "common")
+          p = os.path.join(C, "include/trace/hooks/sched.h")
+          s = io.open(p, encoding="utf-8").read()
+          if "android_rvh_find_new_ilb" in s:
+              print("already patched")
+              raise SystemExit(0)
+          block = '''
+          /* ===== k73: MTK 6.1 侧 vendor hook 移植（7.3 missing，按厂商回调原型 1:1 声明）===== */
+          DECLARE_RESTRICTED_HOOK(android_rvh_replace_next_task_fair,
+          	TP_PROTO(struct rq *rq, struct task_struct **p, struct sched_entity **se,
+          		 bool *repick, bool simple, struct task_struct *prev),
+          	TP_ARGS(rq, p, se, repick, simple, prev), 1);
+
+          DECLARE_RESTRICTED_HOOK(android_rvh_check_preempt_wakeup,
+          	TP_PROTO(struct rq *rq, struct task_struct *p, bool *preempt, bool *nopreempt,
+          		 int wake_flags, struct sched_entity *se, struct sched_entity *pse,
+          		 int next_buddy_marked, unsigned int granularity),
+          	TP_ARGS(rq, p, preempt, nopreempt, wake_flags, se, pse,
+          		next_buddy_marked, granularity), 1);
+
+          DECLARE_RESTRICTED_HOOK(android_rvh_find_new_ilb,
+          	TP_PROTO(struct cpumask *nohz_idle_cpus_mask, int *ilb),
+          	TP_ARGS(nohz_idle_cpus_mask, ilb), 1);
+
+          DECLARE_RESTRICTED_HOOK(android_rvh_find_energy_efficient_cpu,
+          	TP_PROTO(struct task_struct *p, int prev_cpu, int sync, int *new_cpu),
+          	TP_ARGS(p, prev_cpu, sync, new_cpu), 1);
+
+          DECLARE_RESTRICTED_HOOK(android_rvh_find_busiest_group,
+          	TP_PROTO(struct sched_group *busiest, struct rq *dst_rq, int *out_balance),
+          	TP_ARGS(busiest, dst_rq, out_balance), 1);
+
+          DECLARE_HOOK(android_vh_sched_pelt_multiplier,
+          	TP_PROTO(unsigned int old_pelt, unsigned int new_pelt, int *ret),
+          	TP_ARGS(old_pelt, new_pelt, ret));
+
+          DECLARE_HOOK(android_vh_dump_throttled_rt_tasks,
+          	TP_PROTO(int cpu, u64 clock, s64 rt_period, u64 rt_runtime,
+          		 s64 rt_period_timer_expires),
+          	TP_ARGS(cpu, clock, rt_period, rt_runtime, rt_period_timer_expires));
+
+          DECLARE_HOOK(android_vh_check_uninterrupt_tasks,
+          	TP_PROTO(struct task_struct *p, unsigned long t, bool *need_check),
+          	TP_ARGS(p, t, need_check));
+
+          struct usb_interface;
+          struct snd_usb_audio;
+          DECLARE_HOOK(android_vh_audio_usb_offload_connect,
+          	TP_PROTO(struct usb_interface *intf, struct snd_usb_audio *chip),
+          	TP_ARGS(intf, chip));
+
+          '''
+          marker = "/* macro versions of hooks are no longer required */"
+          assert marker in s, "marker not found"
+          s = s.replace(marker, block + marker, 1)
+          io.open(p, "w", encoding="utf-8").write(s)
+          print("patched, hooks now:", s.count("DECLARE_RESTRICTED_HOOK") + s.count("DECLARE_HOOK("))
+          PYEOF
+          python3 "$HOME/hooks_patch.py" 2>&1 | tail -5
+          grep -c "DECLARE_RESTRICTED_HOOK" "$HOME/k73/common/include/trace/hooks/sched.h"
+          grep -n "android_rvh_find_energy_efficient_cpu" "$HOME/k73/common/include/trace/hooks/sched.h" | head -3
+          echo "=== 取证：hook tracepoint 靠什么导出给模块 ==="
+          grep -rn "EXPORT_TRACEPOINT_SYMBOL" "$HOME/k73/common/include/trace" 2>/dev/null | head -5
+          grep -rn "EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh" "$HOME/k73/common" 2>/dev/null | head -5
+          grep -rln "define_trace.h" "$HOME/k73/common/kernel/trace/"*.c 2>/dev/null | head -5
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
