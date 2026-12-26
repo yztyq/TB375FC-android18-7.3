@@ -271,30 +271,28 @@ jobs:
           wc -l "$HOME/metrics_src3.txt"
 
 
-      - name: 4b4 第五轮取证：剩余符号现状（修正版）+ vendor hook 厂商回调签名
+      - name: 4b4 第六轮取证：厂商自带 hook 头？+ 回调签名
         if: always()
         continue-on-error: true
         run: |
           set +e
           { C="$HOME/k73/common"; V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
-          echo "===== 缺失符号在 include/ 的现状（空 = 彻底没有）====="
-          for n in of_get_named_gpio_flags spi_master_get_devdata icc_provider_add icc_provider_del napi_gro_flush __skb_frag_set_page dma_resv_lock dma_buf_get_each blkdev_get_by_dev blkdev_put follow_pfn get_dumpable register_sysctl_table register_shrinker of_thermal_get_trip_points cpufreq_get_policy ptrauth_strip_insn_pac set_next_entity pick_migrate_task check_preempt_curr uclamp_rq_util_with iommu_present iommu_dev_disable_feature kallsyms_addresses is_mcq_enabled ssmr_online trace_ufs_mtk_clk_scale nr_ipi_get ipi_desc_get dmabuf_to_secure_handle trusted_mem_api_query_pa; do
-            h=$(grep -rn "\b$n\b" "$C/include" "$C/arch/arm64/include" 2>/dev/null | head -2)
-            printf '==== %s ====\n%s\n' "$n" "${h:-（include 无命中）}"
-          done
-          echo "===== 其中这些在 .c 里的定义形态 ====="
-          for n in icc_provider_add icc_provider_del napi_gro_flush __skb_frag_set_page follow_pfn get_dumpable register_shrinker of_thermal_get_trip_points cpufreq_get_policy dma_buf_get_each blkdev_get_by_dev set_next_entity check_preempt_curr pick_migrate_task uclamp_rq_util_with; do
-            printf '==== %s ====\n' "$n"
-            grep -rn "\b$n\b" "$C" --include=*.c 2>/dev/null | head -3
-          done
-          echo "===== vendor hook：厂商侧回调签名（决定要不要补 tracepoint）====="
+          echo "[1] 厂商树是否自带 hook 头"
+          ls "$V/include/trace/hooks" 2>&1 | head -60
+          echo "[2] 厂商 hook 头里的这些 hook 声明"
           for h in replace_next_task_fair find_new_ilb find_energy_efficient_cpu find_busiest_group check_preempt_wakeup sched_pelt_multiplier dump_throttled_rt_tasks check_uninterrupt_tasks audio_usb_offload_connect; do
-            printf '==== %s ====\n' "$h"
-            grep -rn "android_rvh_$h\|android_vh_$h" "$V" 2>/dev/null | head -4
+            printf "==== %s ====\n" "$h"
+            grep -rn "android_rvh_$h" "$V/include/trace/hooks/" 2>/dev/null | head -3
+            grep -rn "android_vh_$h" "$V/include/trace/hooks/" 2>/dev/null | head -3
           done
-          } > "$HOME/metrics_src5.txt" 2>&1
-          cp -v "$HOME/metrics_src5.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
-          wc -l "$HOME/metrics_src5.txt"
+          echo "[3] 7.3 现存 hook 的写法样例（check_preempt_wakeup）"
+          grep -n "check_preempt_wakeup" -B3 -A26 "$C/include/trace/hooks/sched.h" 2>&1 | head -70
+          echo "[4] 厂商回调函数签名（决定 hook 原型）"
+          grep -rn -B3 "register_trace_android_rvh_replace_next_task_fair\|register_trace_android_rvh_find_new_ilb\|register_trace_android_rvh_find_energy_efficient_cpu\|register_trace_android_vh_sched_pelt_multiplier" "$V/drivers/misc/mediatek/sched" 2>/dev/null | head -60
+          grep -rn "vip_replace_next_task_fair\|hook_rvh_find_new_ilb\|vip_check_preempt_wakeup\|mtk_sched_pelt_multiplier\|throttled_rt_tasks_debug\|mtk_check_d_tasks\|sound_usb_connect" "$V/drivers/misc/mediatek" 2>/dev/null | head -40
+          } > "$HOME/metrics_src6.txt" 2>&1
+          cp -v "$HOME/metrics_src6.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
+          wc -l "$HOME/metrics_src6.txt"
 
       - name: 4b2 写入 7.3 兼容层 k73_compat.c（alarm_start* / register_syscore_ops）
         if: always()
