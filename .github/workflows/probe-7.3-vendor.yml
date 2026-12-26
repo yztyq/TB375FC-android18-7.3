@@ -220,6 +220,57 @@ jobs:
           cp -v "$HOME/metrics_src2.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
           wc -l "$HOME/metrics_src2.txt"
 
+      - name: 4b3 第三轮取证：替代 API 精确签名（不依赖编译）
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          { C="$HOME/k73/common"; H="$C/include/linux"
+          echo "===== of_gpio.h 是否还在 / named gpio 新写法 ====="
+          ls "$H/of_gpio.h" "$H/of_gpio" 2>&1 | head -4
+          grep -rn "of_get_named_gpio" "$H" 2>/dev/null | head -6
+          echo "===== in_irq / in_hardirq ====="
+          grep -rn "define in_irq\|in_hardirq(struct\|define in_hardirq" "$H" 2>/dev/null | head -6
+          echo "===== strtobool / kstrtobool ====="
+          grep -rn "strtobool" "$H" "$C/lib" 2>/dev/null | head -8
+          echo "===== task_euid ====="
+          grep -rn "task_euid" "$H" 2>/dev/null | head -4
+          echo "===== pm_wakeup: remove/unregister ====="
+          grep -rn "wakeup_source_remove\|wakeup_source_unregister\|wakeup_source_destroy" "$H/pm_wakeup.h" 2>/dev/null | head -8
+          echo "===== spi devdata ====="
+          grep -rn "spi_master_get_devdata\|spi_controller_get_devdata" "$H/spi/spi.h" 2>/dev/null | head -6
+          echo "===== pwm ====="
+          grep -rnE "pwm_apply_state|pwm_apply_might_sleep|int pwm_apply" "$H/pwm.h" 2>/dev/null | head -8
+          echo "===== cpumask_complement ====="
+          grep -rn "cpumask_complement\|bitmap_complement" "$H/cpumask.h" "$H/bitmap.h" 2>/dev/null | head -6
+          echo "===== icc_provider ====="
+          grep -rnE "icc_provider_add|icc_provider_register|icc_provider_del|icc_provider_deregister" "$H/interconnect.h" 2>/dev/null | head -8
+          echo "===== cpufreq_get_policy ====="
+          grep -rn "cpufreq_get_policy\|cpufreq_cpu_get" "$H/cpufreq.h" 2>/dev/null | head -6
+          echo "===== napi_gro_flush ====="
+          grep -rn "napi_gro_flush" "$H/netdevice.h" 2>/dev/null | head -4
+          echo "===== __skb_frag_set_page / skb_frag ====="
+          grep -rnE "__skb_frag_set_page|skb_frag_fill_page_desc|skb_frag_size_set" "$H/skbuff.h" "$H/mm_types.h" 2>/dev/null | head -8
+          echo "===== kmalloc_large ====="
+          grep -rn "kmalloc_large" "$H/slab.h" 2>/dev/null | head -4
+          echo "===== follow_pfn ====="
+          grep -rn "follow_pfn\b\|follow_pfnmap" "$H/mm.h" "$H/pgtable.h" 2>/dev/null | head -6
+          echo "===== register_sysctl ====="
+          grep -rnE "register_sysctl_table|register_sysctl\(" "$H/sysctl.h" 2>/dev/null | head -6
+          echo "===== mmc host: cd 字段 ====="
+          grep -rnE "cd_gpio|cd_irq|mmc_gpio_get_cd" "$H/mmc/host.h" "$H/mmc/slot-gpio.h" 2>/dev/null | head -10
+          echo "===== get_dumpable / blkdev / dma_resv ====="
+          grep -rn "get_dumpable" "$H/sched/"*.h 2>/dev/null | head -4
+          grep -rnE "bdev_open_by_dev|blkdev_get_by_dev" "$H/blk_types.h" "$H/blkdev.h" 2>/dev/null | head -6
+          grep -rnE "dma_resv_lock\(|dma_resv_unlock\(|dma_buf_get_each" "$H/dma-resv.h" "$H/dma-buf.h" 2>/dev/null | head -8
+          echo "===== register_shrinker / thermal trip ====="
+          grep -rnE "register_shrinker\(" "$H/shrinker.h" 2>/dev/null | head -4
+          grep -rnE "of_thermal_get_trip_points|thermal_zone_get_trip" "$H/thermal.h" 2>/dev/null | head -6
+          } > "$HOME/metrics_src3.txt" 2>&1
+          cp -v "$HOME/metrics_src3.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
+          wc -l "$HOME/metrics_src3.txt"
+
+
       - name: 4b2 写入 7.3 兼容层 k73_compat.c（alarm_start* / register_syscore_ops）
         if: always()
         continue-on-error: true
