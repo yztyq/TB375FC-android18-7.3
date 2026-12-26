@@ -282,7 +282,7 @@ jobs:
             h=$(grep -rn "\b$n\b" "$C/include" "$C/arch/arm64/include" 2>/dev/null | head -2)
             printf '==== %s ====\n%s\n' "$n" "${h:-（include 无命中）}"
           done
-          echo "===== 其中这些在 .c 里的定义形态 =====
+          echo "===== 其中这些在 .c 里的定义形态 ====="
           for n in icc_provider_add icc_provider_del napi_gro_flush __skb_frag_set_page follow_pfn get_dumpable register_shrinker of_thermal_get_trip_points cpufreq_get_policy dma_buf_get_each blkdev_get_by_dev set_next_entity check_preempt_curr pick_migrate_task uclamp_rq_util_with; do
             printf '==== %s ====\n' "$n"
             grep -rn "\b$n\b" "$C" --include=*.c 2>/dev/null | head -3
