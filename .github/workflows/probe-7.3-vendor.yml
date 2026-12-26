@@ -271,28 +271,31 @@ jobs:
           wc -l "$HOME/metrics_src3.txt"
 
 
-      - name: 4b4 第六轮取证：厂商自带 hook 头？+ 回调签名
+      - name: 4b4 第七轮取证：9 个 hook 回调完整原型 + 插入点
         if: always()
         continue-on-error: true
         run: |
           set +e
           { C="$HOME/k73/common"; V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
-          echo "[1] 厂商树是否自带 hook 头"
-          ls "$V/include/trace/hooks" 2>&1 | head -60
-          echo "[2] 厂商 hook 头里的这些 hook 声明"
-          for h in replace_next_task_fair find_new_ilb find_energy_efficient_cpu find_busiest_group check_preempt_wakeup sched_pelt_multiplier dump_throttled_rt_tasks check_uninterrupt_tasks audio_usb_offload_connect; do
-            printf "==== %s ====\n" "$h"
-            grep -rn "android_rvh_$h" "$V/include/trace/hooks/" 2>/dev/null | head -3
-            grep -rn "android_vh_$h" "$V/include/trace/hooks/" 2>/dev/null | head -3
-          done
-          echo "[3] 7.3 现存 hook 的写法样例（check_preempt_wakeup）"
-          grep -n "check_preempt_wakeup" -B3 -A26 "$C/include/trace/hooks/sched.h" 2>&1 | head -70
-          echo "[4] 厂商回调函数签名（决定 hook 原型）"
-          grep -rn -B3 "register_trace_android_rvh_replace_next_task_fair\|register_trace_android_rvh_find_new_ilb\|register_trace_android_rvh_find_energy_efficient_cpu\|register_trace_android_vh_sched_pelt_multiplier" "$V/drivers/misc/mediatek/sched" 2>/dev/null | head -60
-          grep -rn "vip_replace_next_task_fair\|hook_rvh_find_new_ilb\|vip_check_preempt_wakeup\|mtk_sched_pelt_multiplier\|throttled_rt_tasks_debug\|mtk_check_d_tasks\|sound_usb_connect" "$V/drivers/misc/mediatek" 2>/dev/null | head -40
-          } > "$HOME/metrics_src6.txt" 2>&1
-          cp -v "$HOME/metrics_src6.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
-          wc -l "$HOME/metrics_src6.txt"
+          echo "[A] 9 个回调的完整原型"
+          echo "--- vip_check_preempt_wakeup"; grep -A10 "^void vip_check_preempt_wakeup" "$V/drivers/misc/mediatek/sched/eas/vip.c"
+          echo "--- vip_replace_next_task_fair"; grep -A10 "^void vip_replace_next_task_fair" "$V/drivers/misc/mediatek/sched/eas/vip.c"
+          echo "--- hook_rvh_find_new_ilb"; grep -A8 "^void hook_rvh_find_new_ilb" "$V/drivers/misc/mediatek/sched/eas/core_pause.c"
+          echo "--- throttled_rt_tasks_debug"; grep -A10 "^void throttled_rt_tasks_debug" "$V/drivers/misc/mediatek/sched/eas/rt.c"
+          echo "--- mtk_check_d_tasks"; grep -A10 "mtk_check_d_tasks(void" "$V/drivers/misc/mediatek/sched/eas/sched_main.c"
+          echo "--- mtk_sched_pelt_multiplier"; grep -A8 "mtk_sched_pelt_multiplier(void" "$V/drivers/misc/mediatek/sched/eas/sched_main.c"
+          echo "--- find_energy_efficient_cpu hook"; grep -B2 -A12 "find_energy_efficient_cpu" "$V/drivers/misc/mediatek/sched/eas/sched_main.c" | head -40
+          echo "--- find_busiest_group hook"; grep -B2 -A12 "find_busiest_group" "$V/drivers/misc/mediatek/sched/eas/sched_main.c" | head -40
+          echo "--- sound_usb_connect"; grep -B2 -A10 "sound_usb_connect(void" "$V/drivers/misc/mediatek/usb/usb_offload/usb_offload_common.c"
+          echo "[B] 7.3 里 audio hook 头在哪"
+          grep -rn "audio_usb_offload\|snd_usb_audio" "$C/include/trace/hooks/" 2>/dev/null | head -8
+          echo "[C] 7.3 sched.h 末尾（看插入点）"
+          tail -25 "$C/include/trace/hooks/sched.h"
+          echo "[D] 7.3 里 sched.h 现有 hook 总数"
+          grep -c "DECLARE_RESTRICTED_HOOK" "$C/include/trace/hooks/sched.h"
+          } > "$HOME/metrics_src7.txt" 2>&1
+          cp -v "$HOME/metrics_src7.txt" "$GITHUB_WORKSPACE/out_metrics/" 2>&1
+          wc -l "$HOME/metrics_src7.txt"
 
       - name: 4b2 写入 7.3 兼容层 k73_compat.c（alarm_start* / register_syscore_ops）
         if: always()
