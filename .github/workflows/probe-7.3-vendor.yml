@@ -1602,6 +1602,62 @@ jobs:
           BF25
           python3 "$HOME/backfill_25.py" || true
           grep -n "k73_bdev_maps" "$HOME/k73/common/kernel/k73_compat2.c" | head -3
+      - name: 4b12 阶段2.5-6：组5 dmabuf shrinker 真回补（register_shrinker -> shrinker_alloc + shrinker_register）
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          cat > "$HOME/backfill_group5.py" <<'BFG5'
+          import io, os
+
+          HOME = os.environ["HOME"]
+          V = os.path.join(HOME, "k73", "common-modules", "mediatek", "kernel_device_modules-6.1")
+          p = os.path.join(V, "drivers/dma-buf/heaps/mtk_page_pool.c")
+          s = io.open(p, encoding="utf-8", errors="replace").read()
+
+          old = """static struct shrinker mtk_pool_shrinker = {
+          	.count_objects = mtk_dmabuf_page_pool_shrink_count,
+          	.scan_objects = mtk_dmabuf_page_pool_shrink_scan,
+          	.seeks = 16,
+          	.batch = 0,
+          };
+
+          int mtk_dmabuf_page_pool_init_shrinker(void)
+          {
+          	return register_shrinker(&mtk_pool_shrinker, "");
+          }"""
+
+          new = """/* k73: 7.3 删除了 register_shrinker()，且 shrinker_register() 要求
+           * SHRINKER_ALLOCATED（静态 struct 直接注册只会打 warn 然后返回），
+           * 这里改成 shrinker_alloc() + shrinker_register() 的真回补写法。
+           */
+          static struct shrinker *mtk_pool_shrinker;
+
+          int mtk_dmabuf_page_pool_init_shrinker(void)
+          {
+          	mtk_pool_shrinker = shrinker_alloc(0, "mtk-dmabuf-page-pool");
+          	if (!mtk_pool_shrinker)
+          		return -ENOMEM;
+
+          	mtk_pool_shrinker->count_objects = mtk_dmabuf_page_pool_shrink_count;
+          	mtk_pool_shrinker->scan_objects = mtk_dmabuf_page_pool_shrink_scan;
+          	mtk_pool_shrinker->seeks = 16;
+          	shrinker_register(mtk_pool_shrinker);
+
+          	return 0;
+          }"""
+
+          if old in s:
+              s = s.replace(old, new)
+              io.open(p, "w", encoding="utf-8").write(s)
+              print("组5：mtk_page_pool shrinker 已改为 shrinker_alloc + shrinker_register")
+          elif "shrinker_alloc(0, \"mtk-dmabuf-page-pool\")" in s:
+              print("组5：已回补，跳过")
+          else:
+              print("!! 组5：没找到原文，未改动")
+          BFG5
+          python3 "$HOME/backfill_group5.py" || true
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
