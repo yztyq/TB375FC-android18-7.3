@@ -1346,7 +1346,7 @@ jobs:
           grep -n "k73-disabled" "$V/drivers/clk/mediatek/Makefile" "$V/drivers/pinctrl/mediatek/Makefile" "$V/drivers/misc/mediatek/trusted_mem/Makefile"
           grep -n "memblock_end_of_DRAM\|iommu_fwspec_free\|xhci_create_dbc_dev\|_text" "$HOME/k73/common/kernel/k73_compat3.c"
 
-      - name: 4b10 阶段2.5-4：trusted_mem 改模块 + 恢复 clk/pinctrl 厂商模块并去掉与 vmlinux 重复的 45 条导出
+      - name: 4b10 阶段2.5-4：trusted_mem 改模块 + 恢复 clk/pinctrl 厂商模块并整行注释掉与 vmlinux 重复的 45 条导出
         if: always()
         continue-on-error: true
         run: |
@@ -1407,7 +1407,7 @@ jobs:
                       for l in s.split("\n"):
                           m = pat.match(l)
                           if m and m.group(1) in syms:
-                              out.append("/* k73: 重复导出，改用 vmlinux(7.3) 的 ksymtab */ " + l)
+                              out.append("/* k73-dup-export-off(改用 vmlinux 7.3 的 ksymtab): " + l.strip() + " */")
                               hit += 1
                           else:
                               out.append(l)
@@ -1421,7 +1421,8 @@ jobs:
           strip_exports("drivers/pinctrl/mediatek", set(PIN))
           MF2
           python3 "$HOME/modpost_fix2.py" || true
-
+          V="$HOME/k73/common-modules/mediatek/kernel_device_modules-6.1"
+          grep -c "k73-dup-export-off" "$V/drivers/clk/mediatek"/*.c "$V/drivers/pinctrl/mediatek"/*.c | grep -v ":0" || true
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
