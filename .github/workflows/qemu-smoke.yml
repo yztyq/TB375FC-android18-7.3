@@ -1,0 +1,77 @@
+name: qemu-smoke
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "要取产物的 run_id"
+        type: string
+        required: true
+      artifact:
+        description: "artifact 名"
+        type: string
+        default: 'gki73-rel'
+      kernel:
+        description: "artifact 里的内核文件名"
+        type: string
+        default: 'Image_rel'
+      bootargs:
+        description: "内核 cmdline"
+        type: string
+        default: 'console=ttyAMA0 earlycon ignore_loglevel'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: 1 装 qemu
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-arm
+          qemu-system-aarch64 --version | head -1
+
+      - name: 2 从指定 run 下载 artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RID: ${{ inputs.run_id }}
+          ANAME: ${{ inputs.artifact }}
+        run: |
+          set -e
+          mkdir -p img
+          AID=$(curl -s -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/runs/$RID/artifacts" \
+            | python3 -c "import json,sys,os;n=os.environ['ANAME'];d=json.load(sys.stdin);print(next(a['id'] for a in d['artifacts'] if a['name']==n))")
+          echo "artifact id=$AID"
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$AID/zip" -o img/a.zip
+          unzip -o img/a.zip -d img >/dev/null
+          ls -l img
+
+      - name: 3 QEMU 冒烟启动（证明 Image 本体能进内核 init）
+        run: |
+          set +e
+          K="img/${{ inputs.kernel }}"
+          ls -l "$K"
+          timeout 150 qemu-system-aarch64 \
+            -M virt -cpu max -smp 4 -m 2048 -nographic -no-reboot \
+            -kernel "$K" \
+            -append "${{ inputs.bootargs }}" \
+            > qemu_console.log 2>&1
+          echo "qemu rc=$?"
+          echo "=== 前 40 行 ==="
+          head -40 qemu_console.log
+          echo "=== 关键行 ==="
+          grep -aE "Linux version|Booting Linux|Memory:|CPU:|Run /init|Kernel panic|initramfs|Unable to handle|Internal error|rcu:|Call trace" qemu_console.log | head -30
+          echo "=== 末 30 行 ==="
+          tail -30 qemu_console.log
+
+      - name: 4 上传控制台日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-console
+          path: qemu_console.log
+          if-no-files-found: warn
+          retention-days: 7
