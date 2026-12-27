@@ -82,7 +82,15 @@ jobs:
           echo "--- 含 Makefile.ext include 的文件 ---"
           grep -rIl --include=Makefile -E 'Makefile\.ext' . 2>/dev/null | head -20 || true
           ls -l drivers/Makefile.ext
+          echo "--- drivers/Makefile 尾部（看 include 到底长什么样） ---"
+          grep -n 'ext' drivers/Makefile | tail -5 || true
+          sed -n '200,212p' drivers/Makefile || true
           make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+          # 关键：带 O= 编译时子 make 的 CWD 是 objtree（out_g/drivers），
+          # 裸 `include Makefile.ext` 是相对 CWD 解析的，所以源树里有还不够，objtree 里也必须有。
+          mkdir -p "$HOME/out_g/drivers"
+          : > "$HOME/out_g/drivers/Makefile.ext"
+          ls -l "$HOME/out_g/drivers/Makefile.ext"
           grep -c '^CONFIG_' "$HOME/out_g/.config" || true
           sed -i 's|^CONFIG_DEBUG_INFO_BTF=.*|# CONFIG_DEBUG_INFO_BTF is not set|' "$HOME/out_g/.config"
           sed -i 's|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"|' "$HOME/out_g/.config"
