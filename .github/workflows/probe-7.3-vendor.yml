@@ -2351,7 +2351,9 @@ jobs:
           # 依据：拆当前真机 vendor_boot_a.img 得 modules.load 205 条，与 #171 的 686 个
           # .ko 对撞后缺 26 个平台件，全是 KDM 里 wildcard-gated（源文件在、配置没开）。
           # 本轮只开「开机链路必需」：时钟/引脚/电源域/APC/DCM/VMM-SPM/RPMB/CMDQ 平台件，
-          # 显示(mdp/mml)、安全(mkp)、调试(ufs-dbg)留到下一轮，避免一次把错误面拉满。
+          # #175 之后：时钟/引脚/电源域/APC/DCM/VMM-SPM/CMDQ 全部产出，只剩 rpmb（7.3 走
+          # ufshcd-core 内置）、mkp/afw（缺 6.1 hook 头）、mdp/mml（显示）、ufs-dbg 五处。
+          # 本批补显示栈（mdp + mml）与 ufs-dbg。
           printf '%s\n' \
             'CONFIG_COMMON_CLK_MT6897=m' \
             'CONFIG_COMMON_CLK_MT6897_ADSP=m' \
@@ -2367,6 +2369,10 @@ jobs:
             'CONFIG_PINCTRL_MT6897=m' \
             'CONFIG_DEVICE_MODULES_MTK_SCPSYS=m' \
             'CONFIG_DEVAPC_MT6897=m' \
+          'CONFIG_MTK_MDP=m' \
+          'CONFIG_MTK_MDP_MT6897=m' \
+          'CONFIG_MTK_MML=m' \
+          'CONFIG_SCSI_UFS_MEDIATEK_DBG=m' \
             'CONFIG_MTK_VMM_SPM=m' \
             'CONFIG_INTERCONNECT_MTK_MMQOS_MT6897=m' \
             'CONFIG_MTK_CMDQ_MBOX_EXT=m' \
