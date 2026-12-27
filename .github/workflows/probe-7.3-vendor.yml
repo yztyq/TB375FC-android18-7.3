@@ -2285,13 +2285,90 @@ jobs:
           #     显示/存储走的是另一套 mtk_iommu（CONFIG_MTK_IOMMU，内置），
           #     所以先摘掉这份模块、保开机链路，等 DTS 阶段再决定要不要按 7.3 API 移植。
           printf 'CONFIG_DEVICE_MODULES_ALLOW_BUILTIN=y\nCONFIG_RT_GROUP_SCHED=y\n# CONFIG_MTK_MBRAINK is not set\n# CONFIG_MTK_VIDEO_LM3643 is not set\n# CONFIG_MTK_VIDEO_LM3644 is not set\n# CONFIG_MTK_MKP is not set\n# CONFIG_MTK_TASK_TURBO is not set\n# CONFIG_DEVICE_MODULES_ARM_SMMU_V3 is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_PMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_LMU is not set\n# CONFIG_DEVICE_MODULES_MTK_SMMU_V3_MPAM_MON is not set\n# CONFIG_DMABUF_HEAPS_MTK_MM is not set\nCONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM=m\n# CONFIG_SCSI_UFS_MEDIATEK_DBG is not set\nCONFIG_SECTION_MISMATCH_WARN_ONLY=y\nCONFIG_ANDROID_VENDOR_HOOKS=y\n' > "$HOME/mgk_builtin.frag"
+          # ---- 阶段3-2（#172 起）：按官方首阶段 modules.load 清单补齐 MT6897 平台件 ----
+          # 依据：拆当前真机 vendor_boot_a.img 得 modules.load 205 条，与 #171 的 686 个
+          # .ko 对撞后缺 26 个平台件，全是 KDM 里 wildcard-gated（源文件在、配置没开）。
+          # 本轮只开「开机链路必需」：时钟/引脚/电源域/APC/DCM/VMM-SPM/RPMB/CMDQ 平台件，
+          # 显示(mdp/mml)、安全(mkp)、调试(ufs-dbg)留到下一轮，避免一次把错误面拉满。
+          printf '%s\n' \
+            'CONFIG_COMMON_CLK_MT6897=m' \
+            'CONFIG_COMMON_CLK_MT6897_ADSP=m' \
+            'CONFIG_COMMON_CLK_MT6897_CAM=m' \
+            'CONFIG_COMMON_CLK_MT6897_CCU=m' \
+            'CONFIG_COMMON_CLK_MT6897_IMG=m' \
+            'CONFIG_COMMON_CLK_MT6897_MMSYS=m' \
+            'CONFIG_COMMON_CLK_MT6897_PERI=m' \
+            'CONFIG_COMMON_CLK_MT6897_BUS=m' \
+            'CONFIG_COMMON_CLK_MT6897_MDPSYS=m' \
+            'CONFIG_COMMON_CLK_MT6897_VLP=m' \
+            'CONFIG_COMMON_CLK_MT6897_VCODEC=m' \
+            'CONFIG_PINCTRL_MT6897=m' \
+            'CONFIG_DEVICE_MODULES_MTK_SCPSYS=m' \
+            'CONFIG_DEVAPC_MT6897=m' \
+            'CONFIG_MTK_VMM_SPM=m' \
+            'CONFIG_INTERCONNECT_MTK_MMQOS_MT6897=m' \
+            'CONFIG_MTK_CMDQ_MBOX_EXT=m' \
+            'CONFIG_RPMB=m' \
+            'CONFIG_MTK_DCM_MT6897=m' \
+            'CONFIG_MTK_SLBC=m' \
+            'CONFIG_MTK_SLBC_MT6897=m' \
+            'CONFIG_MTK_SLBC_IPI=m' \
+            'CONFIG_MTK_SLBC_TRACE=m' \
+            > "$HOME/bootset.frag"
+          echo "--- bootset.frag ---"; cat "$HOME/bootset.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
             "../$KDM/kernel/configs/mgk_debug_min.config" \
-            "$HOME/mgk_builtin.frag" > "$HOME/merge.log" 2>&1 \
+            "$HOME/mgk_builtin.frag" \
+            "$HOME/bootset.frag" > "$HOME/merge.log" 2>&1 \
             || { echo "MERGE FAILED"; tail -40 "$HOME/merge.log"; }
           grep -c '^CONFIG_' .config || true
+          # ---- 阶段3-2 自检：目标符号在 olddefconfig 之后有没有被接受 ----
+          # 依赖不满足时 kconfig 会静默丢弃，是这批 wildcard-gated 模块最常见的失败方式，
+          # 所以编译前先把 .config 真实状态打出来，避免白等 40 分钟。
+          {
+            echo "===== 目标符号最终状态 ====="
+            for s in COMMON_CLK_MT6897 COMMON_CLK_MT6897_ADSP COMMON_CLK_MT6897_CAM \
+                     COMMON_CLK_MT6897_CCU COMMON_CLK_MT6897_IMG COMMON_CLK_MT6897_MMSYS \
+                     COMMON_CLK_MT6897_PERI COMMON_CLK_MT6897_BUS COMMON_CLK_MT6897_MDPSYS \
+                     COMMON_CLK_MT6897_VLP COMMON_CLK_MT6897_VCODEC PINCTRL_MT6897 \
+                     DEVICE_MODULES_MTK_SCPSYS DEVAPC_MT6897 MTK_VMM_SPM \
+                     INTERCONNECT_MTK_MMQOS_MT6897 MTK_CMDQ_MBOX_EXT RPMB MTK_DCM_MT6897 \
+                     MTK_SLBC MTK_SLBC_MT6897 MTK_SLBC_IPI MTK_SLBC_TRACE; do
+              v=$(grep -E "^CONFIG_$s=" .config || true)
+              if [ -z "$v" ]; then v="<未出现/未设置>"; fi
+              printf "  %-40s %s\n" "$s" "$v"
+            done
+            echo "===== 依赖侧状态 ====="
+            for s in ARCH_MEDIATEK MACH_MT6897 DEVICE_MODULES_ALLOW_BUILTIN \
+                     DEVICE_MODULES_COMMON_CLK_MEDIATEK DEVICE_MODULES_PINCTRL_MTK_PARIS \
+                     DEVICE_MODULES_MTK_DEVAPC INTERCONNECT_MTK DEVICE_MODULES_MTK_SMI \
+                     MTK_DCM_COMMON PM_GENERIC_DOMAINS; do
+              v=$(grep -E "^CONFIG_$s=" .config || true)
+              if [ -z "$v" ]; then v="<未出现/未设置>"; fi
+              printf "  %-40s %s\n" "$s" "$v"
+            done
+            echo "===== KDM 源文件在位检查 ====="
+            for f in drivers/clk/mediatek/clk-mt6897.c \
+                     drivers/clk/mediatek/clk-mt6897-adsp.c \
+                     drivers/clk/mediatek/clkchk-mt6897.c \
+                     drivers/clk/mediatek/mtk-pd-chk-mt6897.c \
+                     drivers/clk/mediatek/clk-fmeter-mt6897.c \
+                     drivers/clk/mediatek/clk-bringup.c \
+                     drivers/pinctrl/mediatek/pinctrl-mt6897.c \
+                     drivers/soc/mediatek/mtk-scpsys-mt6897.c \
+                     drivers/soc/mediatek/mtk-scpsys-bringup.c \
+                     drivers/soc/mediatek/devapc/devapc-mt6897.c \
+                     drivers/misc/mediatek/vmm_spm/mtk-vmm-spm.c \
+                     drivers/misc/mediatek/dcm/mt6897_dcm_autogen.c \
+                     drivers/misc/mediatek/slbc/slbc_mt6897.c \
+                     drivers/misc/mediatek/cmdq/mailbox/cmdq-platform-mt6897.c \
+                     drivers/interconnect/mediatek/mmqos-mt6897.c \
+                     drivers/char/rpmb/core.c; do
+              if [ -f "../$KDM/$f" ]; then echo "  OK   $f"; else echo "  MISS $f"; fi
+            done
+          } 2>&1 | tee "$HOME/bootset_check.txt"
           # 厂商 defconfig 里的签名密钥是 6.1 树内的绝对路径 (/certs/mtk_signing_key.pem)，
           # 7.3 树没有这个文件，会卡 certs/signing_key.x509（No rule to make target）。
           # 换成树内相对路径，让 kbuild 自己生成一把。
@@ -2935,6 +3012,22 @@ jobs:
           echo "--- .ko 分布（按顶层目录）---"
           sed "s|^$HOME/||" "$HOME/ko_list.txt" | cut -d/ -f1 | sort | uniq -c | sort -rn | head -8
           wc -l < "$HOME/ko_list.txt" | xargs echo "ko list:"
+          # ---- 阶段3-2 自检：官方首阶段清单里缺的那批，这一轮到底编出来没有 ----
+          {
+            echo "===== 目标模块产出核对 ====="
+            hit=0; miss=0
+            for m in clk-mt6897 clk-mt6897-adsp clk-mt6897-cam clk-mt6897-ccu clk-mt6897-img \
+                     clk-mt6897-mmsys clk-mt6897-peri clk-mt6897-bus clk-mt6897-mdpsys \
+                     clk-mt6897-vlp clk-mt6897-vcodec clk-chk-mt6897 pd-chk-mt6897 \
+                     clk-fmeter-mt6897 clk-bringup pinctrl-mt6897 mtk-scpsys-mt6897 \
+                     mtk-scpsys-bringup device-apc-mt6897 mtk-vmm-spm mmqos-mt6897 \
+                     cmdq-platform-mt6897 rpmb slbc_mt6897 mt6897_dcm; do
+              f=$(grep -m1 "/$m\.ko$" "$HOME/ko_list.txt" || true)
+              if [ -n "$f" ]; then printf "  HIT  %-24s %s\n" "$m" "${f#$HOME/}"; hit=$((hit+1));
+              else printf "  MISS %-24s\n" "$m"; miss=$((miss+1)); fi
+            done
+            echo "  小计: HIT=$hit MISS=$miss (目标 25 个)"
+          } 2>&1 | tee "$HOME/ko_target_check.txt"
           while IFS= read -r ko; do
             readelf -sW "$ko" 2>/dev/null | awk -v k="$ko" '$4=="NOTYPE"||$4=="FUNC"||$4=="OBJECT"||$4=="WEAK"{ if ($7=="UND" && $8!="") print $8"\t"k }'
           done < "$HOME/ko_list.txt" | sed 's/@.*\t/\t/' | sort -u > "$HOME/und_all.txt"
@@ -2982,6 +3075,9 @@ jobs:
           cp -v "$HOME/mdp_dump.txt" "$OUT/" || true
           cp -v "$HOME/unresolved.txt" "$OUT/" || true
           cp -v "$HOME/unresolved-by-sym.txt" "$OUT/" || true
+          cp -v "$HOME/bootset_check.txt" "$OUT/" || true
+          cp -v "$HOME/ko_target_check.txt" "$OUT/" || true
+          cp -v "$HOME/out_k/.config" "$OUT/dot_config_bootset.txt" || true
           cp -v "$HOME/ksym.txt" "$OUT/" || true
           cp -v "$HOME/kernel_artifacts.tar.gz" "$OUT/" || true
           cp -v "$HOME/kernel_modules.tar.gz" "$OUT/" || true
