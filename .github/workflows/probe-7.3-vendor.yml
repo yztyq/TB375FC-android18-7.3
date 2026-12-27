@@ -112,6 +112,13 @@ jobs:
           # cfs_rq 计数器、i2c_driver.probe_new 删除、teei 目录搬层）。
           # 依据全部来自上一轮 clang 的 "did you mean ...?" 提示。
           python3 "$GITHUB_WORKSPACE/probe/fix_73_renames.py" "$KDM"
+          # 阶段3-2：KDM 里 MT6897 平台件（clk/pinctrl/scpsys/devapc/mmqos/cmdq/dcm/slbc/
+          # vmm-spm）都挂在这一对守卫里：ifneq ($(wildcard $(srctree)/$(src)/X.c),)。
+          # #172 实测：配置项全是 =m、源文件也在，但这些 obj 一个都没进构建 ——
+          # 在 O=$HOME/out_k 的输出树里 wildcard 判定为假（源码树里单独跑 make 判定为真）。
+          # 这里直接把守卫那对 ifneq/endif 注释掉，让 obj-$(CONFIG_xxx) 无条件生效。
+          # 脚本幂等：已注释过的不会再处理。
+          python3 "$GITHUB_WORKSPACE/probe/enable_mt6897.py" "$KDM"
 
           # overlay：仓库里 overlay/ 下的文件按同路径覆盖到厂商树。
           # 厂商树 34.7 GB 不能进仓库，但我们真正改过的文件可以留档、可 diff、可回滚。
