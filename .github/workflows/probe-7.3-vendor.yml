@@ -494,6 +494,25 @@ jobs:
           	wakeup_source_unregister(ws);
           }
           EXPORT_SYMBOL_GPL(wakeup_source_destroy);
+
+          /* ============ 14) lib/hexdump：hex_asc_lo / hex_asc_hi ============ */
+          /* #178：mdp_drv_mt6897.ko 仅剩 2 个未解析符号 hex_asc_lo / hex_asc_hi。
+           * 7.3 把这两个从「导出数组」改成了 include/linux/hex.h 里的函数式宏，
+           * 内核里没有同名数据符号可给模块解析。厂商 6.1 侧是直接引用数组符号，
+           * 因此在这里按 6.1 语义补回两个导出数组（内容与 hex_asc 一致）。 */
+          #include <linux/hex.h>
+          #ifdef hex_asc_lo
+          #undef hex_asc_lo
+          #endif
+          #ifdef hex_asc_hi
+          #undef hex_asc_hi
+          #endif
+
+          const char hex_asc_lo[] = "0123456789abcdef";
+          EXPORT_SYMBOL(hex_asc_lo);
+
+          const char hex_asc_hi[] = "0123456789ABCDEF";
+          EXPORT_SYMBOL(hex_asc_hi);
           K73EOF
           grep -q 'k73_compat.o' "$C/kernel/Makefile" || echo 'obj-y += k73_compat.o' >> "$C/kernel/Makefile"
           echo '--- Makefile tail ---'; tail -4 "$C/kernel/Makefile"
