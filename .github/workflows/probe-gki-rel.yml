@@ -1,0 +1,192 @@
+name: probe-gki-7.3-rel
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: "7.3 manifest 分支"
+        type: string
+        default: 'common-android18-7.3-lts'
+permissions:
+  contents: read
+jobs:
+  gki:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: 1 清盘
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: 2 装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git curl ca-certificates python3 rsync cpio bc bison flex \
+            libssl-dev libelf-dev libdw-dev pahole zip unzip xz-utils lz4 device-tree-compiler build-essential
+          df -h /
+
+      - name: 3a 复用 Kleaf 工作区缓存（省掉 repo sync）
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/k73
+          key: k73-${{ inputs.manifest_branch }}-v1
+
+      - name: 3 repo init + sync (7.3)
+        run: |
+          export PATH="$HOME/bin:$PATH"
+          mkdir -p "$HOME/bin"
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          mkdir -p "$HOME/k73"
+          cd "$HOME/k73"
+          repo init -u https://android.googlesource.com/kernel/manifest -b '${{ inputs.manifest_branch }}' --depth=1
+          repo sync -j10 --no-tags --no-clone-bundle
+          # 事故：缓存 key 与厂商线共用，恢复出来的 ~/k73 里带着厂商补丁
+          # （drivers/Makefile 末尾有 "# --- TB375FC vendor tree hook ---" 和
+          #  `include $(KCONFIG_EXT_PREFIX)Makefile.ext`）。纯 GKI 基线必须是干净 7.3，
+          # 所以强制把 common 树回到 HEAD，并断言工作区无改动。
+          git -C common reset --hard -q
+          git -C common clean -fdq
+          echo "--- 干净度自检 ---"
+          grep -n 'TB375FC vendor tree hook' drivers/Makefile && echo "!! 仍有厂商补丁" || echo "OK: drivers/Makefile 是原版"
+          git -C common status --porcelain | head -5
+          head -4 common/Makefile
+          git -C common log -1 --oneline
+          df -h /
+
+      - name: 4 纯 GKI 配置 + 编译 Image
+        run: |
+          set -x
+          cd "$HOME/k73"
+          # repo sync 出来的树里没有 prebuilts/clang（7.3 manifest 不带），
+          # 之前跑通的 vendor 线一直用的是 apt 的 Ubuntu clang 18.1.3 + LLD 18.1.3，
+          # 这里照抄那套兜底逻辑，否则 Kconfig 阶段直接 linker 'ld.lld' not found。
+          LDLLD=$(find prebuilts/clang/host/linux-x86 -maxdepth 5 -name ld.lld -type f 2>/dev/null | head -1)
+          echo "ld.lld=$LDLLD"
+          if [ -z "$LDLLD" ]; then
+            sudo apt-get install -y --no-install-recommends clang lld llvm
+            TB_BIN=$(dirname "$(command -v ld.lld)")
+          else
+            TB_BIN=$(cd "$(dirname "$LDLLD")" && pwd)
+          fi
+          echo "toolchain bin: $TB_BIN"
+          export PATH="$TB_BIN:$PATH"
+          clang --version | head -2
+          ld.lld --version | head -1
+          mkdir -p "$HOME/out_g"
+          cd common
+          # ACK/Kleaf 会在源树里生成 Makefile.ext（DDK/vendor 模块清单），纯 kbuild 下没人生成；
+          # drivers/Makefile:205 是【无条件】include Makefile.ext → 缺文件即 drivers 编译失败。
+          # 两手都上：①显式补空文件 ②把 include 改成 -include（缺文件也不报错）。
+          : > drivers/Makefile.ext
+          grep -rIl --include=Makefile -E '^include[[:space:]]+Makefile\.ext[[:space:]]*$' . 2>/dev/null \
+            | xargs -r -n1 sed -i 's|^include[[:space:]]*Makefile\.ext|-include Makefile.ext|' || true
+          echo "--- 含 Makefile.ext include 的文件 ---"
+          grep -rIl --include=Makefile -E 'Makefile\.ext' . 2>/dev/null | head -20 || true
+          ls -l drivers/Makefile.ext
+          echo "--- drivers/Makefile 尾部（看 include 到底长什么样） ---"
+          grep -n 'ext' drivers/Makefile | tail -5 || true
+          sed -n '200,212p' drivers/Makefile || true
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+          # 关键：带 O= 编译时子 make 的 CWD 是 objtree（out_g/drivers），
+          # 裸 `include Makefile.ext` 是相对 CWD 解析的，所以源树里有还不够，objtree 里也必须有。
+          mkdir -p "$HOME/out_g/drivers"
+          : > "$HOME/out_g/drivers/Makefile.ext"
+          ls -l "$HOME/out_g/drivers/Makefile.ext"
+          grep -c '^CONFIG_' "$HOME/out_g/.config" || true
+          sed -i 's|^CONFIG_DEBUG_INFO_BTF=.*|# CONFIG_DEBUG_INFO_BTF is not set|' "$HOME/out_g/.config"
+          sed -i 's|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"|' "$HOME/out_g/.config"
+          sed -i 's|^CONFIG_SYSTEM_TRUSTED_KEYS=.*|CONFIG_SYSTEM_TRUSTED_KEYS=""|' "$HOME/out_g/.config"
+          # ===== release 配置：关掉 debug/RAS 全家桶，对齐 GKI 生产镜像 =====
+          # 依据：我们上一版是 gki_defconfig 的 debug 变体（KASAN=y + KASAN_HW_TAGS=y
+          # + KFENCE=y + INIT_ON_ALLOC=y + MTE=y），Image 37 MB；原厂内核只有 15 MB。
+          # 且 LK 明确传 arm64.nomte（关硬件 MTE），与 HW tags KASAN 直接冲突。
+          printf '%s\n' \
+            '# CONFIG_KASAN is not set' \
+            '# CONFIG_KASAN_HW_TAGS is not set' \
+            '# CONFIG_KASAN_VMALLOC is not set' \
+            '# CONFIG_KASAN_SW_TAGS is not set' \
+            '# CONFIG_KFENCE is not set' \
+            '# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set' \
+            '# CONFIG_INIT_ON_FREE_DEFAULT_ON is not set' \
+            '# CONFIG_SLUB_DEBUG is not set' \
+            '# CONFIG_ARM64_MTE is not set' \
+            '# CONFIG_DEBUG_INFO_BTF is not set' \
+            'CONFIG_LOCALVERSION="-4k-rel"' >> "$HOME/out_g/.config"
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          echo "=== 关键配置回显 ==="
+          echo "=== release 关键项（MTE/KASAN 必须不在，4K/VA39/PA48 必须在） ==="
+          grep -E '^CONFIG_(LOCALVERSION|ARM64_4K_PAGES|ARM64_VA_BITS=|ARM64_PA_BITS=|RANDOMIZE_BASE|PSTORE=|PSTORE_RAM|SERIAL_8250_CONSOLE)' "$HOME/out_g/.config" || true
+          grep -E 'MTE|KASAN|KFENCE|INIT_ON_ALLOC' "$HOME/out_g/.config" || echo "OK: 无 MTE/KASAN/KFENCE/INIT_ON_*"
+          grep -E '^# CONFIG_(ARM64_MTE|KASAN|KASAN_HW_TAGS|KFENCE) is not set' "$HOME/out_g/.config" || true
+          # 上一轮 concurrent `| tail -60` 把真正的报错行吃掉，只剩 headers_install 收尾，
+          # 这次全量落盘 build_plain.log，失败时把 error 行整段打出来，并随 artifact 上传。
+          set +e
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image > "$HOME/build_plain.log" 2>&1
+          RC=$?
+          set -e
+          echo "make rc=$RC  log_lines=$(wc -l < "$HOME/build_plain.log")"
+          echo "=== error 行 ==="
+          grep -nE "error:|fatal error|Error [0-9]|\*\*\*|No rule to make|not found" "$HOME/build_plain.log" | head -60 || true
+          echo "=== 末 25 行 ==="
+          tail -25 "$HOME/build_plain.log" || true
+          make -s O="$HOME/out_g" kernelrelease || true
+          if [ $RC -ne 0 ] || [ ! -f "$HOME/out_g/arch/arm64/boot/Image" ]; then exit 1; fi
+          ls -l "$HOME/out_g/arch/arm64/boot/Image"
+
+      - name: 4b 第二版 Image：release + 内置 MTK 看门狗
+        run: |
+          set -x
+          cd "$HOME/k73/common"
+          mkdir -p "$HOME/k73gki_out"
+          cp -f "$HOME/out_g/arch/arm64/boot/Image" "$HOME/k73gki_out/Image_rel"
+          cp -f "$HOME/out_g/.config" "$HOME/k73gki_out/dot_config_rel.txt"
+          # 上一轮 Image_wdt 与 Image md5 完全相同：MEDIATEK_WATCHDOG 在 7.3 里
+          # depends on ARCH_MEDIATEK || COMPILE_TEST，纯 GKI 下被 olddefconfig 直接丢弃。
+          # 这里把依赖放宽到 ARM64 才编得进去，目的是让内核接管 LK 布的 31s 硬件看门狗。
+          sed -i 's|^\(\s*\)depends on ARCH_MEDIATEK || COMPILE_TEST|\1depends on ARCH_MEDIATEK \|\| COMPILE_TEST \|\| ARM64|' drivers/watchdog/Kconfig || true
+          grep -A3 'config MEDIATEK_WATCHDOG' drivers/watchdog/Kconfig | head -6
+          printf 'CONFIG_WATCHDOG=y\nCONFIG_WATCHDOG_CORE=y\nCONFIG_MEDIATEK_WATCHDOG=y\n' >> "$HOME/out_g/.config"
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          grep -E '^CONFIG_(WATCHDOG|WATCHDOG_CORE|MEDIATEK_WATCHDOG)=' "$HOME/out_g/.config" || echo "!! WDT 仍未生效"
+          set +e
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image > "$HOME/build_relwdt.log" 2>&1
+          RC2=$?
+          set -e
+          echo "make_relwdt rc=$RC2"
+          grep -nE "error:|fatal error|\*\*\*" "$HOME/build_relwdt.log" | head -30 || true
+          tail -20 "$HOME/build_relwdt.log" || true
+          cp -f "$HOME/out_g/arch/arm64/boot/Image" "$HOME/k73gki_out/Image_relwdt" || true
+          cp -f "$HOME/out_g/.config" "$HOME/k73gki_out/dot_config_relwdt.txt" || true
+          strings -a "$HOME/k73gki_out/Image_relwdt" | grep -c mtk_wdt || true
+          ls -l "$HOME/k73gki_out"
+
+      - name: 5 收集产物
+        if: always()
+        run: |
+          mkdir -p "$HOME/k73gki_out"
+          cp -f "$HOME/out_g/arch/arm64/boot/Image" "$HOME/k73gki_out/" 2>/dev/null || true
+          cp -f "$HOME/out_g/.config" "$HOME/k73gki_out/dot_config.txt" 2>/dev/null || true
+          cp -f "$HOME/out_g/System.map" "$HOME/k73gki_out/" 2>/dev/null || true
+          cp -f "$HOME/build_plain.log" "$HOME/k73gki_out/" 2>/dev/null || true
+          cp -f "$HOME/build_relwdt.log" "$HOME/k73gki_out/" 2>/dev/null || true
+          grep -E '^CONFIG_(LOCALVERSION|ARM64_4K_PAGES|ARM64_VA_BITS|ARM64_PA_BITS|ARM64_MTE|KASAN|KASAN_HW_TAGS|RANDOMIZE_BASE|ARCH_MEDIATEK|PSTORE|PSTORE_RAM|PSTORE_BLK|EFI|SERIAL_8250_CONSOLE)' \
+            "$HOME/out_g/.config" > "$HOME/k73gki_out/config_key.txt" 2>/dev/null || true
+          ls -l "$HOME/k73gki_out"
+          md5sum "$HOME/k73gki_out"/* || true
+
+      - name: 6 上传
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gki73-rel
+          path: ~/k73gki_out
+          if-no-files-found: warn
+          retention-days: 7
