@@ -25,6 +25,7 @@ TARGETS = {
     "drivers/misc/mediatek/dcm/Makefile": ["mt6897_dcm_internal.c"],
     "drivers/misc/mediatek/slbc/Makefile": ["slbc_mt6897.c"],
     "drivers/soc/mediatek/devapc/Makefile": ["devapc-mt6897.c"],
+    "drivers/misc/mediatek/mdp/Makefile": ["mdp_mt6897.c"],
 }
 # 另外两个已知的守卫写法错误（slbc 顶层）
 FIXUPS = {
