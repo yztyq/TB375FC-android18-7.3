@@ -2372,7 +2372,9 @@ jobs:
           'CONFIG_MTK_MDP=m' \
           'CONFIG_MTK_MDP_MT6897=m' \
           'CONFIG_MTK_MML=m' \
-          'CONFIG_SCSI_UFS_MEDIATEK_DBG=m' \
+          # ufs-mediatek-dbg 定性：7.3 的 ufshcd_lrb 去掉 cmd/task_tag、
+          # enum ufs_trace_str_t 与 UFS_TM_*/UFS_CMD_* 常量整族删除，
+          # 这是纯调试件（命令历史 + block-io tracer），不参与开机链路，不移植。
             'CONFIG_MTK_VMM_SPM=m' \
             'CONFIG_INTERCONNECT_MTK_MMQOS_MT6897=m' \
             'CONFIG_MTK_CMDQ_MBOX_EXT=m' \
