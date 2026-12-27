@@ -74,14 +74,14 @@ jobs:
           mkdir -p "$HOME/out_g"
           cd common
           # ACK/Kleaf 会在源树里生成 Makefile.ext（DDK/vendor 模块清单），纯 kbuild 下没人生成；
-          # drivers/Makefile:205 是【无条件】include Makefile.ext，缺文件直接
-          # "No rule to make target 'Makefile.ext'" → drivers 编译失败。这里自动补齐空文件。
-          find . -maxdepth 3 -name Makefile -type f 2>/dev/null | while read -r m; do
-            if grep -qE '^[[:space:]]*-?include[[:space:]]+Makefile\.ext' "$m"; then
-              d=$(dirname "$m")
-              if [ ! -f "$d/Makefile.ext" ]; then : > "$d/Makefile.ext"; echo "补齐 $d/Makefile.ext"; fi
-            fi
-          done
+          # drivers/Makefile:205 是【无条件】include Makefile.ext → 缺文件即 drivers 编译失败。
+          # 两手都上：①显式补空文件 ②把 include 改成 -include（缺文件也不报错）。
+          : > drivers/Makefile.ext
+          grep -rIl --include=Makefile -E '^include[[:space:]]+Makefile\.ext[[:space:]]*$' . 2>/dev/null \
+            | xargs -r -n1 sed -i 's|^include[[:space:]]*Makefile\.ext|-include Makefile.ext|' || true
+          echo "--- 含 Makefile.ext include 的文件 ---"
+          grep -rIl --include=Makefile -E 'Makefile\.ext' . 2>/dev/null | head -20 || true
+          ls -l drivers/Makefile.ext
           make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
           grep -c '^CONFIG_' "$HOME/out_g/.config" || true
           sed -i 's|^CONFIG_DEBUG_INFO_BTF=.*|# CONFIG_DEBUG_INFO_BTF is not set|' "$HOME/out_g/.config"
