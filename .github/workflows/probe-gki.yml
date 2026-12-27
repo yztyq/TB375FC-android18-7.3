@@ -80,9 +80,20 @@ jobs:
           sed -i 's|^CONFIG_SYSTEM_TRUSTED_KEYS=.*|CONFIG_SYSTEM_TRUSTED_KEYS=""|' "$HOME/out_g/.config"
           echo "=== 关键配置回显 ==="
           grep -E '^CONFIG_(LOCALVERSION|ARM64_4K_PAGES|ARM64_VA_BITS|ARM64_PA_BITS|ARM64_MTE|KASAN|KASAN_HW_TAGS|RANDOMIZE_BASE|ARCH_MEDIATEK|PSTORE|PSTORE_RAM|PSTORE_BLK|EFI)' "$HOME/out_g/.config" || true
-          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image 2>&1 | tail -60
-          ls -l "$HOME/out_g/arch/arm64/boot/Image"
+          # 上一轮 concurrent `| tail -60` 把真正的报错行吃掉，只剩 headers_install 收尾，
+          # 这次全量落盘 build_plain.log，失败时把 error 行整段打出来，并随 artifact 上传。
+          set +e
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image > "$HOME/build_plain.log" 2>&1
+          RC=$?
+          set -e
+          echo "make rc=$RC  log_lines=$(wc -l < "$HOME/build_plain.log")"
+          echo "=== error 行 ==="
+          grep -nE "error:|fatal error|Error [0-9]|\*\*\*|No rule to make|not found" "$HOME/build_plain.log" | head -60 || true
+          echo "=== 末 25 行 ==="
+          tail -25 "$HOME/build_plain.log" || true
           make -s O="$HOME/out_g" kernelrelease || true
+          if [ $RC -ne 0 ] || [ ! -f "$HOME/out_g/arch/arm64/boot/Image" ]; then exit 1; fi
+          ls -l "$HOME/out_g/arch/arm64/boot/Image"
 
       - name: 4b 第二版 Image：内置 MTK WDT 驱动
         run: |
@@ -97,7 +108,13 @@ jobs:
           printf 'CONFIG_MEDIATEK_WATCHDOG=y\n' >> "$HOME/out_g/.config"
           make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           grep -E '^CONFIG_(MEDIATEK_WATCHDOG|WATCHDOG_CORE|WATCHDOG)=' "$HOME/out_g/.config" || true
-          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image 2>&1 | tail -40
+          set +e
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image > "$HOME/build_wdt.log" 2>&1
+          RC2=$?
+          set -e
+          echo "make_wdt rc=$RC2"
+          grep -nE "error:|fatal error|\*\*\*" "$HOME/build_wdt.log" | head -40 || true
+          tail -20 "$HOME/build_wdt.log" || true
           cp -f "$HOME/out_g/arch/arm64/boot/Image" "$HOME/k73gki_out/Image_wdt" || true
           cp -f "$HOME/out_g/.config" "$HOME/k73gki_out/dot_config_wdt.txt" || true
           strings -a "$HOME/k73gki_out/Image_wdt" | grep -c mtk_wdt || true
@@ -110,6 +127,8 @@ jobs:
           cp -f "$HOME/out_g/arch/arm64/boot/Image" "$HOME/k73gki_out/" 2>/dev/null || true
           cp -f "$HOME/out_g/.config" "$HOME/k73gki_out/dot_config.txt" 2>/dev/null || true
           cp -f "$HOME/out_g/System.map" "$HOME/k73gki_out/" 2>/dev/null || true
+          cp -f "$HOME/build_plain.log" "$HOME/k73gki_out/" 2>/dev/null || true
+          cp -f "$HOME/build_wdt.log" "$HOME/k73gki_out/" 2>/dev/null || true
           grep -E '^CONFIG_(LOCALVERSION|ARM64_4K_PAGES|ARM64_VA_BITS|ARM64_PA_BITS|ARM64_MTE|KASAN|KASAN_HW_TAGS|RANDOMIZE_BASE|ARCH_MEDIATEK|PSTORE|PSTORE_RAM|PSTORE_BLK|EFI|SERIAL_8250_CONSOLE)' \
             "$HOME/out_g/.config" > "$HOME/k73gki_out/config_key.txt" 2>/dev/null || true
           ls -l "$HOME/k73gki_out"
