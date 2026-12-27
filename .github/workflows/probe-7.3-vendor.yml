@@ -2244,6 +2244,55 @@ jobs:
           wc -l "$T"
           cat "$T"
 
+      - name: 4m 诊断：KDM 平台件（wildcard-gated）为什么没进构建
+        if: always()
+        continue-on-error: true
+        run: |
+          cd "$HOME/k73"
+          KDM=common-modules/mediatek/kernel_device_modules-6.1
+          {
+            echo "===== 1) 相关 Makefile 里 mt6897/平台件的写法（补丁后）====="
+            for f in drivers/clk/mediatek/Makefile drivers/pinctrl/mediatek/Makefile \
+                     drivers/soc/mediatek/Makefile drivers/interconnect/mediatek/Makefile \
+                     drivers/misc/mediatek/slbc/Makefile drivers/misc/mediatek/cmdq/mailbox/Makefile \
+                     drivers/misc/mediatek/vmm_spm/Makefile drivers/misc/mediatek/dcm/Makefile; do
+              echo "--- $f"
+              grep -n "6897\|wildcard\|SLBC\|VMM_SPM" "$KDM/$f" | head -24
+            done
+
+            echo "===== 2) 文件存在性（按 build 时的 src 路径解析）====="
+            for f in drivers/clk/mediatek/clk-mt6897.c drivers/pinctrl/mediatek/pinctrl-mt6897.c \
+                     drivers/soc/mediatek/mtk-scpsys-mt6897.c drivers/misc/mediatek/slbc/slbc_mt6897.c \
+                     drivers/misc/mediatek/vmm_spm/mtk-vmm-spm.c; do
+              p="common/drivers/../../$KDM/$f"
+              if [ -f "$p" ]; then echo "  OK   $f"; else echo "  MISS $f"; fi
+            done
+
+            echo "===== 3) make 实测 wildcard（复刻厂商 Makefile 表达式）====="
+            cd common
+            printf '%s\n' \
+              'srctree := $(CURDIR)' \
+              'src := drivers/../../common-modules/mediatek/kernel_device_modules-6.1/drivers/clk/mediatek' \
+              '$(info SRCTREE=$(srctree))' \
+              '$(info SRC=$(src))' \
+              '$(info REALPATH=$(realpath $(srctree)/$(src)))' \
+              '$(info WC_FILE=$(wildcard $(srctree)/$(src)/clk-mt6897.c))' \
+              '$(info WC_ALL_N=$(words $(wildcard $(srctree)/$(src)/*.c)))' \
+              > "$HOME/wc.mk"
+            make -f "$HOME/wc.mk" 2>&1 | head -12
+
+            echo "===== 4) 编译日志里这批文件有没有出现 ====="
+            for k in clk-mt6897 pinctrl-mt6897 slbc_mt6897 mtk-vmm-spm; do
+              printf "  %-18s log命中=%s\n" "$k" "$(grep -c "$k" "$HOME/probe.log" 2>/dev/null || echo 0)"
+            done
+
+            echo "===== 5) KDM 版本与改动 ====="
+            git -C "$KDM" log -1 --format='%H %ad %s' --date=iso 2>&1 | head -2
+            git -C "$KDM" status --porcelain 2>/dev/null | head -12
+          } 2>&1 | tee "$HOME/diag_mt6897.txt"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp -v "$HOME/diag_mt6897.txt" "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+
       - name: 5 撞击编译（纯 kbuild，make -k 尽量多暴露错误，全量日志）
         if: ${{ inputs.census_only != true && inputs.census_only != 'true' }}
         continue-on-error: true
@@ -3076,6 +3125,7 @@ jobs:
           cp -v "$HOME/unresolved.txt" "$OUT/" || true
           cp -v "$HOME/unresolved-by-sym.txt" "$OUT/" || true
           cp -v "$HOME/bootset_check.txt" "$OUT/" || true
+          cp -v "$HOME/diag_mt6897.txt" "$OUT/" || true
           cp -v "$HOME/ko_target_check.txt" "$OUT/" || true
           cp -v "$HOME/out_k/.config" "$OUT/dot_config_bootset.txt" || true
           cp -v "$HOME/ksym.txt" "$OUT/" || true
