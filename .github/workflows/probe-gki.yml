@@ -48,6 +48,15 @@ jobs:
           cd "$HOME/k73"
           repo init -u https://android.googlesource.com/kernel/manifest -b '${{ inputs.manifest_branch }}' --depth=1
           repo sync -j10 --no-tags --no-clone-bundle
+          # 事故：缓存 key 与厂商线共用，恢复出来的 ~/k73 里带着厂商补丁
+          # （drivers/Makefile 末尾有 "# --- TB375FC vendor tree hook ---" 和
+          #  `include $(KCONFIG_EXT_PREFIX)Makefile.ext`）。纯 GKI 基线必须是干净 7.3，
+          # 所以强制把 common 树回到 HEAD，并断言工作区无改动。
+          git -C common reset --hard -q
+          git -C common clean -fdq
+          echo "--- 干净度自检 ---"
+          grep -n 'TB375FC vendor tree hook' drivers/Makefile && echo "!! 仍有厂商补丁" || echo "OK: drivers/Makefile 是原版"
+          git -C common status --porcelain | head -5
           head -4 common/Makefile
           git -C common log -1 --oneline
           df -h /
