@@ -1658,6 +1658,180 @@ jobs:
           BFG5
           python3 "$HOME/backfill_group5.py" || true
 
+      - name: 4b13 阶段2.6：MTK 调度扩展 4 个内部符号真回补（check_preempt_curr/pick_migrate_task/uclamp_rq_util_with/set_next_entity）
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          cat > "$HOME/backfill_2_6.py" <<'BF26'
+          import io, os, re
+
+          HOME = os.environ["HOME"]
+          C = os.path.join(HOME, "k73", "common")
+          DONE = []
+
+          # ---------------------------------------------------------------- 1) compat2 去桩
+          p2 = os.path.join(C, "kernel", "k73_compat2.c")
+          s = io.open(p2, encoding="utf-8", errors="replace").read()
+          for n in ["uclamp_rq_util_with", "check_preempt_curr", "pick_migrate_task", "set_next_entity"]:
+              pat = re.compile(r"(?ms)^(?:unsigned long|void|struct task_struct \*)\s*" + n +
+                               r"\s*\(.*?\n\}\nEXPORT_SYMBOL\(" + n + r"\);\n+")
+              s, cnt = pat.subn("", s, count=1)
+              DONE.append("compat2 删桩 %-22s %d" % (n, cnt))
+          io.open(p2, "w", encoding="utf-8").write(s)
+
+          # ---------------------------------------------------------------- 2) 新增 kernel/sched/k73_sched_compat.c
+          SRC = r'''// SPDX-License-Identifier: GPL-2.0
+          /*
+           * k73_sched_compat.c - 阶段2.6：6.1 厂商调度扩展依赖的 3 个内部符号，在 7.3 上真实现
+           *
+           * 背景：厂商 scheduler.ko（drivers/misc/mediatek/sched）把 sched/fair.c 的一部分
+           * 复制进模块，直接调用内核内部的 check_preempt_curr()/pick_migrate_task()/
+           * uclamp_rq_util_with()。7.3 把这三个都重构/删除了（不是没导出），所以既不能
+           * EXPORT_SYMBOL 补导出，也不能只给桩，只能在这里按 7.3 的等价 API 重新实现：
+           *
+           *   check_preempt_curr()   -> 7.3 重构为 wakeup_preempt()，直接转发（语义一致）
+           *   pick_migrate_task()    -> 6.1 ACK 的 core-pause 用，7.3 删了；用 pick_task 遍历重建
+           *   uclamp_rq_util_with()  -> 6.1 是 sched.h 里的内联实现，7.3 删了；按原逻辑重建
+           *   set_next_entity()      -> 7.3 fair.c 里还是同一个函数，只是 static；
+           *                             由本脚本在 fair.c 去掉 static 并 EXPORT_SYMBOL_GPL
+           */
+          #include "sched.h"
+          #include <linux/export.h>
+
+          /*
+           * 6.1: void check_preempt_curr(struct rq *rq, struct task_struct *p, int flags)
+           * 7.3 里它叫 wakeup_preempt()，比较对象从 rq->curr 换成 rq->next_class/donor，
+           * 语义仍然是"新来的 p 是否该抢占当前这个 rq"。转发即可。
+           */
+          void check_preempt_curr(struct rq *rq, struct task_struct *p, int flags)
+          {
+          	wakeup_preempt(rq, p, flags);
+          }
+          EXPORT_SYMBOL_GPL(check_preempt_curr);
+
+          #ifdef CONFIG_SMP
+          /*
+           * 6.1 ACK:
+           *	for_each_class(class) { next = class->pick_next_task(rq); if (next) {
+           *		next->sched_class->put_prev_task(rq, next); return next; } }
+           * 7.3 的类选接口拆成 pick_task(rq, rf) + put_prev_task(rq, p, next)（多一个 next），
+           * 并且挑选结果要落到 rq->next_class 上（见 __schedule）。这里按 7.3 的形态重建。
+           */
+          struct task_struct *pick_migrate_task(struct rq *rq)
+          {
+          	const struct sched_class *class;
+          	struct task_struct *next;
+
+          	for_each_class(class) {
+          		if (!class->pick_task)
+          			continue;
+          		next = class->pick_task(rq, NULL);
+          		if (next) {
+          			next->sched_class->put_prev_task(rq, next, NULL);
+          			rq->next_class = next->sched_class;
+          			return next;
+          		}
+          	}
+
+          	/* idle class 永远该给出一个任务 */
+          	return rq->idle;
+          }
+          EXPORT_SYMBOL_GPL(pick_migrate_task);
+          #endif /* CONFIG_SMP */
+
+          /*
+           * 6.1 kernel/sched/sched.h 里的内联实现，逐行搬过来，只把 sched_uclamp_used
+           * 的静态分支写法对齐到 7.3（uclamp_is_used()）。
+           */
+          unsigned long uclamp_rq_util_with(struct rq *rq, unsigned long util,
+          				  struct task_struct *p)
+          {
+          #ifdef CONFIG_UCLAMP_TASK
+          	unsigned long min_util = 0;
+          	unsigned long max_util = 0;
+
+          	if (!uclamp_is_used())
+          		return util;
+
+          	if (p) {
+          		min_util = uclamp_eff_value(p, UCLAMP_MIN);
+          		max_util = uclamp_eff_value(p, UCLAMP_MAX);
+
+          		/*
+          		 * 最后一个可运行任务的 max clamp 会被它自己重置，忽略；
+          		 * rq 的 min clamp 同理不用读。
+          		 */
+          		if (uclamp_rq_is_idle(rq))
+          			goto out;
+          	}
+
+          	min_util = max_t(unsigned long, min_util, uclamp_rq_get(rq, UCLAMP_MIN));
+          	max_util = max_t(unsigned long, max_util, uclamp_rq_get(rq, UCLAMP_MAX));
+          out:
+          	/*
+          	 * CPU 的 {min,max}_util 是不同 clamp 的可运行任务 MAX 聚合出来的，
+          	 * 可能出现 min > max 的倒挂，这里顺手修掉。
+          	 */
+          	if (unlikely(min_util >= max_util))
+          		return min_util;
+
+          	return clamp(util, min_util, max_util);
+          #else
+          	return util;
+          #endif
+          }
+          EXPORT_SYMBOL(uclamp_rq_util_with);
+          '''
+          ps = os.path.join(C, "kernel", "sched", "k73_sched_compat.c")
+          io.open(ps, "w", encoding="utf-8").write(SRC)
+          DONE.append("写入 kernel/sched/k73_sched_compat.c %d B" % len(SRC))
+
+          # ---------------------------------------------------------------- 3) fair.c: set_next_entity 去 static + 导出
+          pf = os.path.join(C, "kernel", "sched", "fair.c")
+          f = io.open(pf, encoding="utf-8", errors="replace").read()
+          sig = "static void\nset_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)\n{"
+          if sig in f:
+              i = f.index(sig)
+              f = f[:i] + "void\nset_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)\n{" + f[i + len(sig):]
+              # 从函数体的 '{' 开始做括号配对，找函数结尾
+              j = f.index("{", f.index("set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)\n{"))
+              depth = 0
+              k = j
+              while k < len(f):
+                  c = f[k]
+                  if c == "{":
+                      depth += 1
+                  elif c == "}":
+                      depth -= 1
+                      if depth == 0:
+                          break
+                  k += 1
+              f = f[:k + 1] + "\nEXPORT_SYMBOL_GPL(set_next_entity);" + f[k + 1:]
+              io.open(pf, "w", encoding="utf-8").write(f)
+              DONE.append("fair.c: set_next_entity 去 static + EXPORT_SYMBOL_GPL（函数体 %d 字符）" % (k - j))
+          elif "void\nset_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)\n{" in f:
+              DONE.append("fair.c: set_next_entity 已回补，跳过")
+          else:
+              DONE.append("!! fair.c: 没找到 set_next_entity 原文，未改动")
+
+          # ---------------------------------------------------------------- 4) kernel/sched/Makefile 挂上
+          pm = os.path.join(C, "kernel", "sched", "Makefile")
+          m = io.open(pm, encoding="utf-8", errors="replace").read()
+          if "k73_sched_compat.o" not in m:
+              m = m.rstrip("\n") + "\nobj-y += k73_sched_compat.o\n"
+              io.open(pm, "w", encoding="utf-8").write(m)
+              DONE.append("kernel/sched/Makefile += k73_sched_compat.o")
+          else:
+              DONE.append("kernel/sched/Makefile 已挂，跳过")
+
+          print("===== 阶段2.6 调度回补 =====")
+          for d in DONE:
+              print(d)
+
+          BF26
+          python3 "$HOME/backfill_2_6.py" || true
+
       - name: 4c 采样 7.3 / 厂商关键结构定义（不参与编译，只供离线比对）
         continue-on-error: true
         run: |
