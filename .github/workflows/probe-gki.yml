@@ -74,6 +74,25 @@ jobs:
           ls -l "$HOME/out_g/arch/arm64/boot/Image"
           make -s O="$HOME/out_g" kernelrelease || true
 
+      - name: 4b 第二版 Image：内置 MTK WDT 驱动
+        run: |
+          set -x
+          cd "$HOME/k73/common"
+          mkdir -p "$HOME/k73gki_out"
+          cp -f "$HOME/out_g/arch/arm64/boot/Image" "$HOME/k73gki_out/Image_plain"
+          cp -f "$HOME/out_g/.config" "$HOME/k73gki_out/dot_config_plain.txt"
+          # 怀疑点：LK 布的硬件看门狗没人喂，31 秒硬复位 → logo 无限重启且不留 panic 记录。
+          # 7.3 树自带 drivers/watchdog/mtk_wdt.c，且 dtb 的 wdt 节点带
+          # "mediatek,mt6589-wdt" 这个兼容串，正好命中 7.3 的 of_match_table。
+          printf 'CONFIG_MEDIATEK_WATCHDOG=y\n' >> "$HOME/out_g/.config"
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          grep -E '^CONFIG_(MEDIATEK_WATCHDOG|WATCHDOG_CORE|WATCHDOG)=' "$HOME/out_g/.config" || true
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image 2>&1 | tail -40
+          cp -f "$HOME/out_g/arch/arm64/boot/Image" "$HOME/k73gki_out/Image_wdt" || true
+          cp -f "$HOME/out_g/.config" "$HOME/k73gki_out/dot_config_wdt.txt" || true
+          strings -a "$HOME/k73gki_out/Image_wdt" | grep -c mtk_wdt || true
+          ls -l "$HOME/k73gki_out"
+
       - name: 5 收集产物
         if: always()
         run: |
