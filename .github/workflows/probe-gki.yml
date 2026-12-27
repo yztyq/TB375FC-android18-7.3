@@ -1,0 +1,96 @@
+name: probe-gki-7.3
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: "7.3 manifest 分支"
+        type: string
+        default: 'common-android18-7.3-lts'
+permissions:
+  contents: read
+jobs:
+  gki:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - name: 1 清盘
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: 2 装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git curl ca-certificates python3 rsync cpio bc bison flex \
+            libssl-dev libelf-dev pahole zip unzip xz-utils lz4 build-essential
+          df -h /
+
+      - name: 3a 复用 Kleaf 工作区缓存（省掉 repo sync）
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/k73
+          key: k73-${{ inputs.manifest_branch }}-v1
+
+      - name: 3 repo init + sync (7.3)
+        run: |
+          export PATH="$HOME/bin:$PATH"
+          mkdir -p "$HOME/bin"
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          mkdir -p "$HOME/k73"
+          cd "$HOME/k73"
+          repo init -u https://android.googlesource.com/kernel/manifest -b '${{ inputs.manifest_branch }}' --depth=1
+          repo sync -j10 --no-tags --no-clone-bundle
+          head -4 common/Makefile
+          git -C common log -1 --oneline
+          df -h /
+
+      - name: 4 纯 GKI 配置 + 编译 Image
+        run: |
+          set -x
+          cd "$HOME/k73"
+          LDLLD=$(find prebuilts/clang/host/linux-x86 -maxdepth 5 -name ld.lld -type f 2>/dev/null | head -1)
+          echo "ld.lld=$LDLLD"
+          TB_BIN=$(cd "$(dirname "$LDLLD")" && pwd)
+          export PATH="$TB_BIN:$PATH"
+          clang --version | head -2
+          mkdir -p "$HOME/out_g"
+          cd common
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+          grep -c '^CONFIG_' "$HOME/out_g/.config" || true
+          sed -i 's|^CONFIG_DEBUG_INFO_BTF=.*|# CONFIG_DEBUG_INFO_BTF is not set|' "$HOME/out_g/.config"
+          sed -i 's|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"|' "$HOME/out_g/.config"
+          sed -i 's|^CONFIG_SYSTEM_TRUSTED_KEYS=.*|CONFIG_SYSTEM_TRUSTED_KEYS=""|' "$HOME/out_g/.config"
+          echo "=== 关键配置回显 ==="
+          grep -E '^CONFIG_(LOCALVERSION|ARM64_4K_PAGES|ARM64_VA_BITS|ARM64_PA_BITS|ARM64_MTE|KASAN|KASAN_HW_TAGS|RANDOMIZE_BASE|ARCH_MEDIATEK|PSTORE|PSTORE_RAM|PSTORE_BLK|EFI)' "$HOME/out_g/.config" || true
+          make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image 2>&1 | tail -60
+          ls -l "$HOME/out_g/arch/arm64/boot/Image"
+          make -s O="$HOME/out_g" kernelrelease || true
+
+      - name: 5 收集产物
+        if: always()
+        run: |
+          mkdir -p "$HOME/k73gki_out"
+          cp -f "$HOME/out_g/arch/arm64/boot/Image" "$HOME/k73gki_out/" 2>/dev/null || true
+          cp -f "$HOME/out_g/.config" "$HOME/k73gki_out/dot_config.txt" 2>/dev/null || true
+          cp -f "$HOME/out_g/System.map" "$HOME/k73gki_out/" 2>/dev/null || true
+          grep -E '^CONFIG_(LOCALVERSION|ARM64_4K_PAGES|ARM64_VA_BITS|ARM64_PA_BITS|ARM64_MTE|KASAN|KASAN_HW_TAGS|RANDOMIZE_BASE|ARCH_MEDIATEK|PSTORE|PSTORE_RAM|PSTORE_BLK|EFI|SERIAL_8250_CONSOLE)' \
+            "$HOME/out_g/.config" > "$HOME/k73gki_out/config_key.txt" 2>/dev/null || true
+          ls -l "$HOME/k73gki_out"
+          md5sum "$HOME/k73gki_out"/* || true
+
+      - name: 6 上传
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gki73-image
+          path: ~/k73gki_out
+          if-no-files-found: warn
+          retention-days: 7
