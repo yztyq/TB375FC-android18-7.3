@@ -151,11 +151,15 @@ jobs:
           # 上一轮 Image_wdt 与 Image md5 完全相同：MEDIATEK_WATCHDOG 在 7.3 里
           # depends on ARCH_MEDIATEK || COMPILE_TEST，纯 GKI 下被 olddefconfig 直接丢弃。
           # 这里把依赖放宽到 ARM64 才编得进去，目的是让内核接管 LK 布的 31s 硬件看门狗。
-          sed -i 's|^\(\s*\)depends on ARCH_MEDIATEK || COMPILE_TEST|\1depends on ARCH_MEDIATEK \|\| COMPILE_TEST \|\| ARM64|' drivers/watchdog/Kconfig || true
+          # 上一版这行 sed 用 | 当分隔符，而模式本身含 ||，s 命令被截断 → Kconfig 没改成功，
+          # CONFIG_MEDIATEK_WATCHDOG 又被 olddefconfig 丢掉（Image_relwdt 和 Image_rel md5 相同）。
+          # 改用 # 作分隔符，并在改完后强校验符号真的 =y。
+          sed -i 's#^[[:space:]]*depends on ARCH_MEDIATEK || COMPILE_TEST#\tdepends on ARCH_MEDIATEK || COMPILE_TEST || ARM64#' drivers/watchdog/Kconfig
           grep -A3 'config MEDIATEK_WATCHDOG' drivers/watchdog/Kconfig | head -6
           printf 'CONFIG_WATCHDOG=y\nCONFIG_WATCHDOG_CORE=y\nCONFIG_MEDIATEK_WATCHDOG=y\n' >> "$HOME/out_g/.config"
           make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          grep -E '^CONFIG_(WATCHDOG|WATCHDOG_CORE|MEDIATEK_WATCHDOG)=' "$HOME/out_g/.config" || echo "!! WDT 仍未生效"
+          grep -E '^CONFIG_(WATCHDOG|WATCHDOG_CORE|MEDIATEK_WATCHDOG)=' "$HOME/out_g/.config" || true
+          grep -qx 'CONFIG_MEDIATEK_WATCHDOG=y' "$HOME/out_g/.config" || { echo "!! MEDIATEK_WATCHDOG 仍没编进去"; exit 1; }
           set +e
           make O="$HOME/out_g" ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) Image > "$HOME/build_relwdt.log" 2>&1
           RC2=$?
