@@ -2410,6 +2410,13 @@ jobs:
             'CONFIG_DEBUG_INFO_NONE=y' \
             '# CONFIG_DEBUG_INFO is not set' \
             'CONFIG_PANIC_TIMEOUT=5' \
+            '# CONFIG_UBSAN is not set' \
+            '# CONFIG_UBSAN_TRAP is not set' \
+            '# CONFIG_UBSAN_BOUNDS is not set' \
+            '# CONFIG_UBSAN_ARRAY_BOUNDS is not set' \
+            '# CONFIG_UBSAN_LOCAL_BOUNDS is not set' \
+            '# CONFIG_MTK_AEE_HANGDET is not set' \
+            '# CONFIG_PSTORE_ZONE is not set' \
             > "$HOME/bootset.frag"
           echo "--- bootset.frag ---"; cat "$HOME/bootset.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
@@ -3150,6 +3157,30 @@ jobs:
             mkdir -p "$HOME/mods/$(dirname "$rel")"
             cp -f "$ko" "$HOME/mods/$rel"
           done < "$HOME/ko_list.txt"
+          # ---- #186：就地 strip 掉 debug_info（替代本机 WSL aarch64-linux-gnu-strip 那一步）----
+          # 只删调试段，不动符号表；失败只打印，不让整轮失败。
+          STRIP=""
+          for c in llvm-strip llvm-strip-18 llvm-strip-17 llvm-strip-16 aarch64-linux-gnu-strip; do
+            if command -v "$c" >/dev/null 2>&1; then STRIP=$(command -v "$c"); break; fi
+          done
+          if [ -z "$STRIP" ]; then
+            STRIP=$(ls -1 /usr/lib/llvm-*/bin/llvm-strip 2>/dev/null | head -1)
+          fi
+          echo "STRIP=${STRIP:-<none>}"
+          {
+            echo "===== #186 ko strip 自检 ====="
+            before=$(du -sk "$HOME/mods" | awk '{print $1}')
+            ok=0; bad=0; n=0
+            if [ -n "$STRIP" ]; then
+              while IFS= read -r ko; do
+                n=$((n+1))
+                if "$STRIP" -g "$ko" >/dev/null 2>&1; then ok=$((ok+1)); else bad=$((bad+1)); echo "  STRIP FAIL: ${ko#$HOME/mods/}"; fi
+              done < <(find "$HOME/mods" -name '*.ko' | sort)
+            fi
+            after=$(du -sk "$HOME/mods" | awk '{print $1}')
+            echo "  ko=$n ok=$ok bad=$bad  size ${before}KB -> ${after}KB"
+            echo "  抽查：$(find "$HOME/mods" -name 'mediatek-drm.ko' -exec ls -l {} \; 2>/dev/null | head -1)"
+          } 2>&1 | tee "$HOME/strip_check.txt"
           tar -C "$HOME/mods" -czf "$HOME/kernel_modules.tar.gz" .
           echo "kmod entries: $(tar -tzf "$HOME/kernel_modules.tar.gz" | grep -c '\.ko$')"
           ls -lh "$HOME"/*.tar.gz
