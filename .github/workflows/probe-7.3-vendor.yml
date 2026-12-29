@@ -2373,9 +2373,10 @@ jobs:
           # #175 之后：时钟/引脚/电源域/APC/DCM/VMM-SPM/CMDQ 全部产出，只剩 rpmb（7.3 走
           # ufshcd-core 内置）、mkp/afw（缺 6.1 hook 头）、mdp/mml（显示）、ufs-dbg 五处。
           # 本批补显示栈（mdp + mml）与 ufs-dbg。
+            # #184 boot 版覆盖：gki_defconfig 自带的 KASAN/KFENCE/DEBUG_INFO 等调试项，
+            # 在下面 printf 列表的**尾部**用 '# CONFIG_X is not set' / '=y' 覆盖（merge 顺序靠后生效）。
+            # 注意：这些都必须是列表项，注释行只能放在 printf 语句之前 —— 放进续行列表会让 printf 提前结束（#177 的坑）。
           printf '%s\n' \
-            # #184 boot 版覆盖：gki_defconfig 自带的 KASAN/KFENCE/DEBUG_INFO 等调试项在下面列表尾部关掉
-            # （续行列表里绝不能插裸注释行，否则 printf 提前结束 —— #177 的坑）
             'CONFIG_COMMON_CLK_MT6897=m' \
             'CONFIG_COMMON_CLK_MT6897_ADSP=m' \
             'CONFIG_COMMON_CLK_MT6897_CAM=m' \
