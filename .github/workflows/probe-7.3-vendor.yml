@@ -2374,6 +2374,8 @@ jobs:
           # ufshcd-core 内置）、mkp/afw（缺 6.1 hook 头）、mdp/mml（显示）、ufs-dbg 五处。
           # 本批补显示栈（mdp + mml）与 ufs-dbg。
           printf '%s\n' \
+            # #184 boot 版覆盖：gki_defconfig 自带的 KASAN/KFENCE/DEBUG_INFO 等调试项在下面列表尾部关掉
+            # （续行列表里绝不能插裸注释行，否则 printf 提前结束 —— #177 的坑）
             'CONFIG_COMMON_CLK_MT6897=m' \
             'CONFIG_COMMON_CLK_MT6897_ADSP=m' \
             'CONFIG_COMMON_CLK_MT6897_CAM=m' \
@@ -2400,6 +2402,13 @@ jobs:
             'CONFIG_MTK_SLBC_MT6897=m' \
             'CONFIG_MTK_SLBC_IPI=m' \
             'CONFIG_MTK_SLBC_TRACE=m' \
+            '# CONFIG_KASAN is not set' \
+            '# CONFIG_KASAN_VMALLOC is not set' \
+            '# CONFIG_KFENCE is not set' \
+            '# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set' \
+            'CONFIG_DEBUG_INFO_NONE=y' \
+            '# CONFIG_DEBUG_INFO is not set' \
+            'CONFIG_PANIC_TIMEOUT=5' \
             > "$HOME/bootset.frag"
           echo "--- bootset.frag ---"; cat "$HOME/bootset.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
