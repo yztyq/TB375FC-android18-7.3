@@ -153,6 +153,22 @@ jobs:
           diff -u "$HOME/mboot_params.orig.c" "$MBP" | head -40 || true
           grep -n 'register_console(&mboot_params)' "$MBP" || true
 
+          # ---- #187 新增（二）：让 log_store 在模块加载那一刻就把 printk 环地址写进 DRAM ----
+          # 链路（厂商 log_store.c）：LKC 会在 SRAM 里放一个 log_store 头（/chosen 的
+          # "log_store" 属性，本机 0x11DF00/0x100），里面有个 dram_buf 描述块。内核要往
+          # 这个描述块里写 klog_addr/klog_size —— 也就是 printk 文本环形缓冲区的物理地址。
+          # 下次开机 preloader/LK 就照着这个地址把整段 printk 环倒进 expdb。
+          # 但厂商只在 log_store_bootup() 里做这件事（由 Android init 往 /proc/pl_lk 写 0
+          # 触发），内核要是挂在这一步之前，klog_addr 永远是 0，LK 就不倒东西 ——
+          # 这才是「expdb 里一条自研内核记录都没有」的第二道闸。
+          # 这里在 log_store_late_init() 校验通过后立刻补一句，模块一加载（modules.load
+          # 第 13 条）就登记 ring 地址；之后即使框架挂死，日志也还在 DRAM 里等着被倒。
+          LS="$KDM/drivers/misc/mediatek/log_store/log_store.c"
+          cp -f "$LS" "$HOME/log_store.orig.c"
+          perl -0pi -e 's/\tdram_log_store_status = BUFF_READY;/\tdram_log_store_status = BUFF_READY;\n\t\/* k73-diag: 别等 init 写 \/proc\/pl_lk，模块一加载就登记 printk 环 *\/\n\tstore_printk_buff();\n/' "$LS"
+          echo "--- log_store 补丁 (diff) ---"
+          diff -u "$HOME/log_store.orig.c" "$LS" | head -40 || true
+
           # 阶段3-2 补丁：#174 里 scpsys 那两件还是 MISS —— overlay 里本来就存着
           # 一份 drivers/soc/mediatek/Makefile（当初为了摘掉 scpsys-dummy），
           # 它把上面刚去掉的 wildcard 守卫又铺回来了，所以守卫补丁必须在 overlay
