@@ -137,6 +137,22 @@ jobs:
             fi
           fi
 
+          # ---- #187 新增：把 MTK ram_console 控制台强制打开（只为取证） ----
+          # 厂商 mboot_params.c 里注册控制台的那句被 #ifndef CONFIG_PSTORE 包着。
+          # 我们这份 7.3 的 GKI defconfig 自带 CONFIG_PSTORE=y，条件恒为假：
+          #   ram_console 控制台不注册 -> 内核 printk 既不进 DRAM 里的 ram_console
+          #   （LK 才是把那段倒进 expdb 的人），也进不了 pstore 分区
+          #   （PSTORE_BLK 要 /dev/block/by-name/pstore，first-stage init 还没有）。
+          # 于是前几轮 expdb 里 0 条 7.3 记录、pstore.img 全 0 —— 是日志通道断了，
+          # 不是内核没产生日志。去掉这个开关后，mrdump.ko（modules.load 第 2 条，
+          # 约 1.2s 加载）一注册控制台，之后所有 printk 都会落进 ram_console。
+          MBP="$KDM/drivers/misc/mediatek/aee/mrdump/mboot_params.c"
+          cp -f "$MBP" "$HOME/mboot_params.orig.c"
+          perl -0pi -e 's/#ifndef CONFIG_PSTORE\s*\n\s*register_console\(&mboot_params\);\s*\n\s*#endif/\t\/* k73-diag: CONFIG_PSTORE=y 时也必须注册 ram_console *\/\n\tregister_console(\&mboot_params);/' "$MBP"
+          echo "--- mboot_params 控制台补丁 (diff) ---"
+          diff -u "$HOME/mboot_params.orig.c" "$MBP" | head -40 || true
+          grep -n 'register_console(&mboot_params)' "$MBP" || true
+
           # 阶段3-2 补丁：#174 里 scpsys 那两件还是 MISS —— overlay 里本来就存着
           # 一份 drivers/soc/mediatek/Makefile（当初为了摘掉 scpsys-dummy），
           # 它把上面刚去掉的 wildcard 守卫又铺回来了，所以守卫补丁必须在 overlay
