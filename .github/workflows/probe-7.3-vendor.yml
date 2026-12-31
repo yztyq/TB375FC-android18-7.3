@@ -169,6 +169,19 @@ jobs:
           echo "--- log_store 补丁 (diff) ---"
           diff -u "$HOME/log_store.orig.c" "$LS" | head -40 || true
 
+          # ---- 第 5 轮诊断：printk 原文直写 DRAM（完全不依赖控制台注册） ----
+          # 日志版2 把 AEE 内建成 =y 之后，实机仍然 0 条 7.3 文本、pstore 全 0；
+          # 但 LK 侧日志证明 boot.img 是对的：
+          #   kernel_sz=0x00e6dfa5（= 日志版2 的 15,130,533 字节）
+          #   "lk finished --> jump to linux kernel 64Bit"
+          # ATF 转储里 8 个 CPU 停在 smp_send_stop / __arm_smccc_smc（panic 关机路径），
+          # 说明内核确实跑起来了，只是死在 console_initcall 之前 —— 注册台之前的
+          # printk 一条都没往 DRAM 写。
+          # 这一版把 vprintk_store() 的格式化结果直接追加到 ram_console 的 DRAM 尾部
+          # （PA 0x48084000），并在 start_kernel 入口放路标（PA 0x4808F000），
+          # 于是从第一条 printk 起就能从 expdb 里读到。
+          python3 "$GITHUB_WORKSPACE/probe/fix_k73_dram_log.py" "$KDM" common
+
           # 阶段3-2 补丁：#174 里 scpsys 那两件还是 MISS —— overlay 里本来就存着
           # 一份 drivers/soc/mediatek/Makefile（当初为了摘掉 scpsys-dummy），
           # 它把上面刚去掉的 wildcard 守卫又铺回来了，所以守卫补丁必须在 overlay
@@ -3186,8 +3199,25 @@ jobs:
 
           # 打包内核产物（Image + 全部 .ko，ACK 与厂商两处都收），供本地拼 boot.img
           mkdir -p "$HOME/art"
-          cp "$OUTK/arch/arm64/boot/Image" "$HOME/art/Image" 2>/dev/null && ls -l "$HOME/art/Image"
-          tar -C "$HOME/art" -czf "$HOME/kernel_artifacts.tar.gz" Image
+          # Image 有可能落在 $HOME/out_k 或 $HOME/k73/out_k（不同轮次 O= 不一样），
+          # 原来只认 $OUTK 并 2>/dev/null 吞错误，结果 kernel_artifacts.tar.gz 只有 45 字节（空 tar）
+          IMG=""
+          for c in "$OUTK/arch/arm64/boot/Image" "$HOME/k73/out_k/arch/arm64/boot/Image" "$HOME/k73/common/arch/arm64/boot/Image"; do
+            if [ -s "$c" ]; then IMG="$c"; break; fi
+          done
+          if [ -z "$IMG" ]; then
+            IMG=$(find "$HOME/k73" -maxdepth 7 -name Image -path '*/arch/arm64/boot/Image' 2>/dev/null | head -1)
+          fi
+          echo "Image 源文件: ${IMG:-<未找到>}"
+          rm -rf "$HOME/art"; mkdir -p "$HOME/art"
+          if [ -n "$IMG" ]; then
+            cp -f "$IMG" "$HOME/art/Image"
+            ls -l "$HOME/art/Image"
+            tar -C "$HOME/art" -czf "$HOME/kernel_artifacts.tar.gz" Image
+          else
+            echo "!! 没找到 Image，本次 artifact 不带内核镜像" | tee "$HOME/art/IMAGE-MISSING.txt"
+            tar -C "$HOME/art" -czf "$HOME/kernel_artifacts.tar.gz" . || true
+          fi
           rm -rf "$HOME/mods"; mkdir -p "$HOME/mods"
           while IFS= read -r ko; do
             rel="${ko#"$HOME"/}"
