@@ -2496,6 +2496,23 @@ jobs:
             'CONFIG_DRM_CLIENT_DEFAULT_LOG=y' \
             > "$HOME/bootset.frag"
           echo "--- bootset.frag ---"; cat "$HOME/bootset.frag"
+          # ---- #195b：olddefconfig 需要 ld.lld 在 PATH ----
+          # 之前 lld 要等后面的 toolchain 探测才 apt 安装，导致每轮 olddefconfig 都报
+          #   scripts/Kconfig.include:41: linker 'ld.lld' not found
+          # 失败，.config 一直是没 sanitize 的合并片段；syncconfig 时无 prompt 的配置项会被整条丢掉。
+          if ! command -v ld.lld >/dev/null 2>&1; then
+            echo "ld.lld 不在 PATH，先装 clang/lld/llvm（olddefconfig 需要）"
+            sudo apt-get install -y --no-install-recommends clang lld llvm >/dev/null 2>&1 || true
+          fi
+          echo "ld.lld -> $(command -v ld.lld || echo MISSING)"
+          # ---- #195b：DRM_CLIENT_SELECTION 是无 prompt 的 tristate（正常由 DRM 驱动的 Kconfig select）----
+          # 厂商 mediatek_v2 DRM 驱动是 in-tree Makefile 挂进来的，没人 select 它 ⇒ .config 里写 =y 会被丢。
+          # 直接给它 default y（等价于 vendor DRM 驱动 select DRM_CLIENT_SELECTION）。
+          KCL="drivers/gpu/drm/clients/Kconfig"
+          if ! grep -q 'k73-diag' "$KCL"; then
+            perl -0pi -e 's/config DRM_CLIENT_SELECTION\n\ttristate\n\tdepends on DRM\n/config DRM_CLIENT_SELECTION\n\ttristate\n\tdepends on DRM\n\tdefault y \/* k73-diag *\/\n/' "$KCL"
+          fi
+          sed -n '/config DRM_CLIENT_SELECTION/,+6p' "$KCL"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
@@ -2504,8 +2521,9 @@ jobs:
             "$HOME/bootset.frag" > "$HOME/merge.log" 2>&1 \
             || { echo "MERGE FAILED"; tail -40 "$HOME/merge.log"; }
           grep -c '^CONFIG_' .config || true
-          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig > "$HOME/olddef.log" 2>&1 || { echo "OLDDEFCONFIG FAILED"; tail -20 "$HOME/olddef.log"; }
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig > "$HOME/olddef.log" 2>&1 || { echo "OLDDEFCONFIG FAILED"; tail -20 "$HOME/olddef.log"; exit 1; }
           echo olddefconfig_CONFIG_lines: $(grep -c '^CONFIG_' .config || true)
+          grep -E '^(# )?CONFIG_DRM_(CLIENT|DRAW|FONT_SUPPORT)' .config || true
           # ---- binder 硬闸门（#191）：7.3 GKI 的 binder 只有 Rust 版（CONFIG_ANDROID_BINDER_IPC_RUST），
           # 本机没有 rustc/bindgen ⇒ RUST 被 olddefconfig 丢掉 ⇒ Rust binder 跟着消失，
           # 而 C 版 CONFIG_ANDROID_BINDER_IPC 默认 n ⇒ 内核里一个 binder 都没有。
