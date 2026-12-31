@@ -189,7 +189,12 @@ jobs:
           # 这一版把 vprintk_store() 的格式化结果直接追加到 ram_console 的 DRAM 尾部
           # （PA 0x48084000），并在 start_kernel 入口放路标（PA 0x4808F000），
           # 于是从第一条 printk 起就能从 expdb 里读到。
-          python3 "$GITHUB_WORKSPACE/probe/fix_k73_dram_log.py" "$KDM" common
+          # 2026-12-31 夜：日志版3 实测证明 DRAM 通道走不通 —— ATF 复位时把 0x48080000/0x10000
+          # 整窗抹成 0xFF 再写满寄存器表，正好盖掉 LK 要读的 0x48084000 那 4KB 内核控制台；
+          # 而 SRAM（0x11D800）里的 mboot_params 字段复位后仍可读。改走 SRAM。
+          # 故 DRAM 版探针停用，换成 panic 原因写 SRAM：
+          python3 "$GITHUB_WORKSPACE/probe/fix_k73_panic_sram.py" common
+          # （如需回退：python3 "$GITHUB_WORKSPACE/probe/fix_k73_dram_log.py" "$KDM" common）
 
           # 阶段3-2 补丁：#174 里 scpsys 那两件还是 MISS —— overlay 里本来就存着
           # 一份 drivers/soc/mediatek/Makefile（当初为了摘掉 scpsys-dummy），
