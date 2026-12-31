@@ -2479,6 +2479,9 @@ jobs:
             'CONFIG_MTK_AEE_FEATURE=y' \
             'CONFIG_MTK_AEE_AED=y' \
             'CONFIG_MTK_AEE_IPANIC=y' \
+            'CONFIG_ANDROID_BINDER_IPC=y' \
+            'CONFIG_ANDROID_BINDERFS=y' \
+            'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' \
             > "$HOME/bootset.frag"
           echo "--- bootset.frag ---"; cat "$HOME/bootset.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
@@ -2491,6 +2494,17 @@ jobs:
           grep -c '^CONFIG_' .config || true
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig > "$HOME/olddef.log" 2>&1 || { echo "OLDDEFCONFIG FAILED"; tail -20 "$HOME/olddef.log"; }
           echo olddefconfig_CONFIG_lines: $(grep -c '^CONFIG_' .config || true)
+          # ---- binder 硬闸门（#191）：7.3 GKI 的 binder 只有 Rust 版（CONFIG_ANDROID_BINDER_IPC_RUST），
+          # 本机没有 rustc/bindgen ⇒ RUST 被 olddefconfig 丢掉 ⇒ Rust binder 跟着消失，
+          # 而 C 版 CONFIG_ANDROID_BINDER_IPC 默认 n ⇒ 内核里一个 binder 都没有。
+          # 实测（QEMU + 真机）：/dev/binder 不存在，zygote/system_server 全挂，
+          # 系统停在 logo，panic 后按 PANIC_TIMEOUT=5 重启，表现就是“logo 8~13 秒重启”。
+          if ! grep -q '^CONFIG_ANDROID_BINDER_IPC=y' .config; then
+            echo 'FATAL: CONFIG_ANDROID_BINDER_IPC 没被接受，内核无 binder，刷了也起不来'
+            grep -n 'BINDER' .config || true
+            exit 1
+          fi
+          echo binder_CHECK: $(grep -E '^CONFIG_ANDROID_BINDER(_IPC|FS|_DEVICES)=' .config | tr '\n' ' ')
           # ---- 阶段3-2 自检：目标符号在 olddefconfig 之后有没有被接受 ----
           # 依赖不满足时 kconfig 会静默丢弃，是这批 wildcard-gated 模块最常见的失败方式，
           # 所以编译前先把 .config 真实状态打出来，避免白等 40 分钟。
