@@ -2513,6 +2513,10 @@ jobs:
             perl -0pi -e 's/config DRM_CLIENT_SELECTION\n\ttristate\n\tdepends on DRM\n/# k73-diag: default y (vendor DRM driver select)\nconfig DRM_CLIENT_SELECTION\n\ttristate\n\tdepends on DRM\n\tdefault y\n/' "$KCL"
           fi
           sed -n '/config DRM_CLIENT_SELECTION/,+6p' "$KCL"
+          # ---- #195d: merge/olddefconfig 必须带 KCONFIG_EXT_PREFIX，否则厂商 Kconfig.ext 不被 source，
+          # olddefconfig 时厂商符号（CONFIG_MTK_*/COMMON_CLK_MT6897…）全被丢（run197 实测 3204→2533 行）
+          export KCONFIG_EXT_PREFIX="../$KDM/"
+          echo "KCONFIG_EXT_PREFIX(early)=$KCONFIG_EXT_PREFIX  Kconfig.ext: $(ls "../$KDM/Kconfig.ext" 2>&1)"
           ./scripts/kconfig/merge_config.sh -m -r \
             arch/arm64/configs/gki_defconfig \
             "../$KDM/arch/arm64/configs/mgk_64_k61_defconfig" \
@@ -2521,33 +2525,39 @@ jobs:
             "$HOME/bootset.frag" > "$HOME/merge.log" 2>&1 \
             || { echo "MERGE FAILED"; tail -40 "$HOME/merge.log"; }
           grep -c '^CONFIG_' .config || true
-          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig > "$HOME/olddef.log" 2>&1 || { echo "OLDDEFCONFIG FAILED"; tail -20 "$HOME/olddef.log"; exit 1; }
-          echo olddefconfig_CONFIG_lines: $(grep -c '^CONFIG_' .config || true)
-          grep -E '^(# )?CONFIG_DRM_(CLIENT|DRAW|FONT_SUPPORT)' .config || true
+          # ---- #195d: olddefconfig 改到 O="$HOME/out_k" 里跑 ----
+          # 之前 in-tree olddefconfig 生成 common/include/config 等，导致后面 `make -C common O=out_k` 的
+          # outputmakefile 报 "The source tree is not clean"（run197）。
+          mkdir -p "$HOME/out_k"
+          mv -f .config "$HOME/out_k/.config"
+          CFG="$HOME/out_k/.config"
+          make -C "$HOME/k73/common" O="$HOME/out_k" ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig > "$HOME/olddef.log" 2>&1 || { echo "OLDDEFCONFIG FAILED"; tail -30 "$HOME/olddef.log"; exit 1; }
+          echo olddefconfig_CONFIG_lines: $(grep -c '^CONFIG_' "$CFG" || true)
+          grep -E '^(# )?CONFIG_DRM_(CLIENT|DRAW|FONT_SUPPORT)' "$CFG" || true
           # ---- binder 硬闸门（#191）：7.3 GKI 的 binder 只有 Rust 版（CONFIG_ANDROID_BINDER_IPC_RUST），
           # 本机没有 rustc/bindgen ⇒ RUST 被 olddefconfig 丢掉 ⇒ Rust binder 跟着消失，
           # 而 C 版 CONFIG_ANDROID_BINDER_IPC 默认 n ⇒ 内核里一个 binder 都没有。
           # 实测（QEMU + 真机）：/dev/binder 不存在，zygote/system_server 全挂，
           # 系统停在 logo，panic 后按 PANIC_TIMEOUT=5 重启，表现就是“logo 8~13 秒重启”。
-          if ! grep -q '^CONFIG_ANDROID_BINDER_IPC=y' .config; then
+          if ! grep -q '^CONFIG_ANDROID_BINDER_IPC=y' "$CFG"; then
             echo 'FATAL: CONFIG_ANDROID_BINDER_IPC 没被接受，内核无 binder，刷了也起不来'
-            grep -n 'BINDER' .config || true
+            grep -n 'BINDER' "$CFG" || true
             exit 1
           fi
-          echo binder_CHECK: $(grep -E '^CONFIG_ANDROID_BINDER(_IPC|FS|_DEVICES)=' .config | tr '\n' ' ')
+          echo binder_CHECK: $(grep -E '^CONFIG_ANDROID_BINDER(_IPC|FS|_DEVICES)=' "$CFG" | tr '\n' ' ')
           # ---- #195 屏幕日志闸门：DRM in-kernel log client（7.3 新增 drivers/gpu/drm/clients）----
           # 开了 CONFIG_DRM_CLIENT_LOG 之后，厂商 mediatek-drm 在 drm_dev_register() 后调
           # drm_client_setup(drm, NULL) 就会注册 DRM 日志 console：display 一 probe 成功，
           # 后面的 printk 直接画到屏幕上（直到用户态 SurfaceFlinger 接管），真机卡死时拍照即可看到。
-          if ! grep -q '^CONFIG_DRM_CLIENT_LOG=y' .config; then
+          if ! grep -q '^CONFIG_DRM_CLIENT_LOG=y' "$CFG"; then
             echo 'FATAL: CONFIG_DRM_CLIENT_LOG / DRM_CLIENT_SELECTION 没被接受（依赖没满足？）'
-            grep -n 'DRM_CLIENT\|DRM_DRAW\|^CONFIG_DRM=' .config || true
+            grep -n 'DRM_CLIENT\|DRM_DRAW\|^CONFIG_DRM=' "$CFG" || true
             exit 1
           fi
-          echo drm_client_CHECK: $(grep -E '^CONFIG_DRM_(CLIENT|DRAW|FONT_SUPPORT)' .config | tr '\n' ' ')
+          echo drm_client_CHECK: $(grep -E '^CONFIG_DRM_(CLIENT|DRAW|FONT_SUPPORT)' "$CFG" | tr '\n' ' ')
           # ---- 阶段3-2 自检：目标符号在 olddefconfig 之后有没有被接受 ----
           # 依赖不满足时 kconfig 会静默丢弃，是这批 wildcard-gated 模块最常见的失败方式，
-          # 所以编译前先把 .config 真实状态打出来，避免白等 40 分钟。
+          # 所以编译前先把 "$CFG" 真实状态打出来，避免白等 40 分钟。
           {
             echo "===== 目标符号最终状态 ====="
             for s in COMMON_CLK_MT6897 COMMON_CLK_MT6897_ADSP COMMON_CLK_MT6897_CAM \
@@ -2557,7 +2567,7 @@ jobs:
                      DEVICE_MODULES_MTK_SCPSYS DEVAPC_MT6897 MTK_VMM_SPM \
                      INTERCONNECT_MTK_MMQOS_MT6897 MTK_CMDQ_MBOX_EXT RPMB MTK_DCM_MT6897 \
                      MTK_SLBC MTK_SLBC_MT6897 MTK_SLBC_IPI MTK_SLBC_TRACE; do
-              v=$(grep -E "^CONFIG_$s=" .config || true)
+              v=$(grep -E "^CONFIG_$s=" "$CFG" || true)
               if [ -z "$v" ]; then v="<未出现/未设置>"; fi
               printf "  %-40s %s\n" "$s" "$v"
             done
@@ -2566,7 +2576,7 @@ jobs:
                      DEVICE_MODULES_COMMON_CLK_MEDIATEK DEVICE_MODULES_PINCTRL_MTK_PARIS \
                      DEVICE_MODULES_MTK_DEVAPC INTERCONNECT_MTK DEVICE_MODULES_MTK_SMI \
                      MTK_DCM_COMMON PM_GENERIC_DOMAINS; do
-              v=$(grep -E "^CONFIG_$s=" .config || true)
+              v=$(grep -E "^CONFIG_$s=" "$CFG" || true)
               if [ -z "$v" ]; then v="<未出现/未设置>"; fi
               printf "  %-40s %s\n" "$s" "$v"
             done
@@ -2593,14 +2603,12 @@ jobs:
           # 厂商 defconfig 里的签名密钥是 6.1 树内的绝对路径 (/certs/mtk_signing_key.pem)，
           # 7.3 树没有这个文件，会卡 certs/signing_key.x509（No rule to make target）。
           # 换成树内相对路径，让 kbuild 自己生成一把。
-          sed -i 's|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"|' .config
-          sed -i 's|^CONFIG_SYSTEM_TRUSTED_KEYS=.*|CONFIG_SYSTEM_TRUSTED_KEYS=""|' .config
+          sed -i 's|^CONFIG_MODULE_SIG_KEY=.*|CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"|' "$CFG"
+          sed -i 's|^CONFIG_SYSTEM_TRUSTED_KEYS=.*|CONFIG_SYSTEM_TRUSTED_KEYS=""|' "$CFG"
           # 宿主机 pahole 版本老，撞 "Reached the limit of per-CPU variables: 4096"，
           # 探测阶段不需要 BTF。
-          sed -i 's|^CONFIG_DEBUG_INFO_BTF=.*|# CONFIG_DEBUG_INFO_BTF is not set|' .config
-          grep -E '^CONFIG_(MODULE_SIG|SYSTEM_TRUSTED)' .config || true
-          mkdir -p "$HOME/out_k"
-          mv -f .config "$HOME/out_k/.config"
+          sed -i 's|^CONFIG_DEBUG_INFO_BTF=.*|# CONFIG_DEBUG_INFO_BTF is not set|' "$CFG"
+          grep -E '^CONFIG_(MODULE_SIG|SYSTEM_TRUSTED)' "$CFG" || true
           # 7.3 的 TRACE_EVENT 静态调用名从 __SCT__ 改成 __SCK__；厂商那份 UFS trace
           # 头在 ACK 树里（不在 overlay 覆盖范围），只能在这里就近改。
           sed -i 's/__SCT__tp_func_ufs_mtk_clk_scale/__SCK__tp_func_ufs_mtk_clk_scale/g' \
@@ -3116,7 +3124,7 @@ jobs:
           # 在 ACK kernel/ 下生成 k73_exports.c 补 EXPORT_SYMBOL_GPL，只补
           # vmlinux 里真实存在的符号，不存在的不碰（否则链接会挂）。
           echo "===== 阶段2.5 配置确认 ====="
-          grep -E "CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM|CONFIG_MTK_SECURE_MEM_SUPPORT|CONFIG_MTK_PROT_MEM_SUPPORT|CONFIG_MTK_GZ_KREE" .config || true
+          grep -E "CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM|CONFIG_MTK_SECURE_MEM_SUPPORT|CONFIG_MTK_PROT_MEM_SUPPORT|CONFIG_MTK_GZ_KREE" "$HOME/out_k/.config" || true
           # 兼容层预编译自检：只编 3 个 compat 目标文件。语法/头文件错了 3 分钟就暴露，
           # 不用等 50 分钟全量跑到才发现（#161 就白烧了一轮）。
           rm -f "$HOME/compat_precheck.log"
