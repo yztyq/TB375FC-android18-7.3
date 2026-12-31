@@ -202,6 +202,15 @@ jobs:
           # 之后【再跑一次】。脚本幂等，前面那次留着不影响。
           python3 "$GITHUB_WORKSPACE/probe/enable_mt6897.py" "$KDM"
 
+          # ---- #195（二）：mediatek-drm 探针 —— drm_dev_register() 之后挂 DRM 日志 client ----
+          # 屏幕上直接显示内核 printk（依赖 CONFIG_DRM_CLIENT_LOG=y + DRM_CLIENT_DEFAULT_LOG=y）。
+          # 必须放在 fix_73_renames/overlay 之后就地改，不能整文件 overlay 盖掉上面的修复。
+          DRVF="$KDM/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c"
+          cp -f "$DRVF" "$HOME/mtk_drm_drv.orig.c"
+          python3 "$GITHUB_WORKSPACE/probe/patch_k73_drm_log.py" "$KDM"
+          diff -u "$HOME/mtk_drm_drv.orig.c" "$DRVF" | head -30 || true
+          grep -n 'drm_client_setup' "$DRVF" || true
+
           # 7.3 的 common 树没有 build.config.*，厂商 in-tree 集成的挂载点只能自己补：
           # 在 drivers/Makefile 末尾挂 Makefile.ext，并给出它依赖的两个 make 变量
           # （6.1 是靠 build.config.mgk.aarch64 里的 env 提供的）。
@@ -2482,6 +2491,9 @@ jobs:
             'CONFIG_ANDROID_BINDER_IPC=y' \
             'CONFIG_ANDROID_BINDERFS=y' \
             'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' \
+            'CONFIG_DRM_CLIENT_SELECTION=y' \
+            'CONFIG_DRM_CLIENT_LOG=y' \
+            'CONFIG_DRM_CLIENT_DEFAULT_LOG=y' \
             > "$HOME/bootset.frag"
           echo "--- bootset.frag ---"; cat "$HOME/bootset.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
@@ -2505,6 +2517,16 @@ jobs:
             exit 1
           fi
           echo binder_CHECK: $(grep -E '^CONFIG_ANDROID_BINDER(_IPC|FS|_DEVICES)=' .config | tr '\n' ' ')
+          # ---- #195 屏幕日志闸门：DRM in-kernel log client（7.3 新增 drivers/gpu/drm/clients）----
+          # 开了 CONFIG_DRM_CLIENT_LOG 之后，厂商 mediatek-drm 在 drm_dev_register() 后调
+          # drm_client_setup(drm, NULL) 就会注册 DRM 日志 console：display 一 probe 成功，
+          # 后面的 printk 直接画到屏幕上（直到用户态 SurfaceFlinger 接管），真机卡死时拍照即可看到。
+          if ! grep -q '^CONFIG_DRM_CLIENT_LOG=y' .config; then
+            echo 'FATAL: CONFIG_DRM_CLIENT_LOG / DRM_CLIENT_SELECTION 没被接受（依赖没满足？）'
+            grep -n 'DRM_CLIENT\|DRM_DRAW\|^CONFIG_DRM=' .config || true
+            exit 1
+          fi
+          echo drm_client_CHECK: $(grep -E '^CONFIG_DRM_(CLIENT|DRAW|FONT_SUPPORT)' .config | tr '\n' ' ')
           # ---- 阶段3-2 自检：目标符号在 olddefconfig 之后有没有被接受 ----
           # 依赖不满足时 kconfig 会静默丢弃，是这批 wildcard-gated 模块最常见的失败方式，
           # 所以编译前先把 .config 真实状态打出来，避免白等 40 分钟。
