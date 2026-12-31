@@ -169,6 +169,15 @@ jobs:
           echo "--- log_store 补丁 (diff) ---"
           diff -u "$HOME/log_store.orig.c" "$LS" | head -40 || true
 
+          # ---- #192：AEE 内建之后 aee_rs.c 的 DAL_* 必须只在「模块」里调用 ----
+          # AEE 三件套从 =m 改成 =y 后，aed 进 vmlinux，链接期就要解析 DAL_Printf /
+          # DAL_SetColor / DAL_Clean / DAL_SetScreenColor，而这些符号只存在于 drm 模块：
+          #   ld.lld: error: undefined symbol: DAL_SetColor ...
+          #   make[3]: *** [scripts/Makefile.vmlinux:72: vmlinux.unstripped] Error 1
+          # 于是 vmlinux/Image 根本没产出（#191 的 kernel_artifacts.tar.gz 里只有
+          # IMAGE-MISSING.txt），CI 却因为脚本吞错显示 success。
+          python3 "$GITHUB_WORKSPACE/probe/fix_aee_dal.py" "$KDM"
+
           # ---- 第 5 轮诊断：printk 原文直写 DRAM（完全不依赖控制台注册） ----
           # 日志版2 把 AEE 内建成 =y 之后，实机仍然 0 条 7.3 文本、pstore 全 0；
           # 但 LK 侧日志证明 boot.img 是对的：
@@ -3297,6 +3306,17 @@ jobs:
           path: out/
           if-no-files-found: warn
           retention-days: 14
+
+      - name: 8b Image 缺失闸门（空产物不许冒充 success）
+        if: always()
+        run: |
+          sz=$(stat -c%s "$HOME/kernel_artifacts.tar.gz" 2>/dev/null || echo 0)
+          echo "kernel_artifacts.tar.gz = ${sz} 字节"
+          if [ "$sz" -lt 4096 ]; then
+            echo "::error::内核镜像没产出（kernel_artifacts.tar.gz 只有 ${sz} 字节）—— 看上面的 ld.lld / modpost 报错"
+            exit 1
+          fi
+          tar -tzf "$HOME/kernel_artifacts.tar.gz" | head -5
 
       - name: 9 上传小指标（几 KB，省得每轮拉 350MB）
         if: always()
