@@ -2449,6 +2449,9 @@ jobs:
             '# CONFIG_UBSAN_LOCAL_BOUNDS is not set' \
             '# CONFIG_MTK_AEE_HANGDET is not set' \
             '# CONFIG_PSTORE_ZONE is not set' \
+            'CONFIG_MTK_AEE_FEATURE=y' \
+            'CONFIG_MTK_AEE_AED=y' \
+            'CONFIG_MTK_AEE_IPANIC=y' \
             > "$HOME/bootset.frag"
           echo "--- bootset.frag ---"; cat "$HOME/bootset.frag"
           ./scripts/kconfig/merge_config.sh -m -r \
