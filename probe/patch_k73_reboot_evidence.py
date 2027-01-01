@@ -1,6 +1,29 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""版14 补丁（@probe/patch_k73_reboot_evidence.py，v6）：
+"""版15 补丁（@probe/patch_k73_reboot_evidence.py，v7）：
+
+版14 真机数据（2027-01-02 02:07 导出的 expdb/pstore）：
+  - kernel_sz 有 2 条 0x00e83f82（版14 的 gzip，被装载两次）+ 1 条 0x00e4d5da（回刷原厂 boot）；
+  - 仍是 32.56s WDT、pc 仍为 Image+0x21ff4（machine_restart+0x68 的 b . 自旋）→ 说明 machine_restart
+    入口的 hook 一定被调用过且返回了（否则走不到 0x21ff4）；反汇编也确认 bl k73_evid_store 在 0x21fb4；
+  - 但 expdb 里 RAMCONSOLE@0x3000 / PSTORE@0x4000 / MNRD@0xe4008 仍全 0（LK 日志明确说这 3 块是从
+    0x48081000 / 0x48090000 / 0x48170000 拷出来的）；SRAM 0x11d800 里是别人的旧垃圾；全盘 0 个 K73。
+  → 要么 v6 的写入根本没落地，要么这些区在复位→下次 LK kedump 之间被 bootloader 清掉/覆盖了。
+v7 做法：换一条"同一场开机内就完成读回"的通道——ATF 回显签名：
+  1) 新增 k73_sig(tag)：把 8 字节 ASCII 标签直接写到 0x48082000（mrdump_cblock，ATF 认的签名区），
+     只用 __va 线性映射 + dcache_clean_poc + dsb，不依赖 ioremap/kmsg/时钟/OF；
+  2) 每次看门狗复位时 ATF wdt_isr 都会把这 8 字节打印进 ATF runtime log：
+       "mrdump_set_reboot_mode: signature mismatched <8字节> != MRDUMP11"
+     这行就在 expdb 的 ATF 日志里（每次都有，之前是垃圾 BDUH@!..）。
+     所以 ATF 打印出来的就是内核复位前最后经过的那个阶段：
+       K73TOP_0 start_kernel 第一行 → K73SETUP setup_arch 返回 → K73STG_1 local_irq_enable 后
+       → K73STG_2 rest_init 前 → K73KINIT kernel_init 入口 → K73STG_3 早 initcall 后
+       → K73STG_4 do_basic_setup 前 → K73STG_C core → K73STG_D device → K73STG_L late
+       → K73ALIVE 守护线程跑过 → K73RST__ kernel_restart 入口 → K73MRST_ machine_restart 入口
+  3) v6 的 5 目标快照写入、7 个 K73STAGE 路标全部保留（万一哪次成功了还能拿到完整 kmsg）。
+
+（以下为 v6 及更早说明）
+原版14 补丁（@probe/patch_k73_reboot_evidence.py，v6）：
 
 版13 真机数据的结论（2027-01-02 00:23 导出的 expdb/pstore）：
   - 4 条开机记录 kernel_sz 全是 0x00e83e40 = 版13 的 gzip，说明版13 确实被装载执行；
@@ -85,11 +108,11 @@ import os
 import re
 import sys
 
-V6_MARK = "k73 reboot evidence v6"
+V7_MARK = "k73 reboot evidence v7"
 OLD_BLOCK_RE = re.compile(r'/\* ---- k73 reboot evidence[^\n]*\n.*?\n/\* -{5,} \*/\n', re.S)
 
 HELPER = r'''
-/* ---- k73 reboot evidence v6 (probe/patch_k73_reboot_evidence.py) ------------- */
+/* ---- k73 reboot evidence v7 (probe/patch_k73_reboot_evidence.py) ------------- */
 #include <linux/io.h>
 #include <linux/timekeeping.h>
 #include <linux/sprintf.h>
@@ -103,6 +126,7 @@ HELPER = r'''
 #include <asm/barrier.h>
 #include <linux/uaccess.h>
 #include <linux/of.h>
+#include <linux/string.h>
 
 #define K73_SRAM_PA	0x11D800UL
 #define K73_SRAM_SZ	0x400UL
@@ -127,6 +151,56 @@ static struct k73_tgt k73_tgts[] = {
 
 static void __iomem *k73_evid_sram;
 static char k73_snap[K73_BUF_SZ];
+
+/* ---- v7：ATF 回显签名通道 ----------------------------------------------------
+ * ATF 在 wdt_isr 里会把 0x48082000(mrdump_cblock) 的 8 字节当 mrdump 签名读出来打印：
+ *   "mrdump_set_reboot_mode: signature mismatched <这8字节> != MRDUMP11"
+ * 这行会进 ATF runtime log -> expdb。7.3 内核没带 mrdump 驱动，那里一直是旧垃圾值。
+ * 现在内核每过一个启动阶段就往这里写 8 字节 ASCII 标签，看门狗复位时 ATF 打印出来的
+ * 就是"最后到达的那个阶段"。只用 __va 线性映射 + dcache clean，不依赖 ioremap/kmsg/时钟/OF。
+ */
+#define K73_SIG_PA	0x48082000UL
+
+void k73_sig(const char *tag)
+{
+	char buf[8];
+	char *p = (char *)__va(K73_SIG_PA);
+	int i;
+
+	for (i = 0; i < 8; i++) {
+		if (tag && tag[i]) {
+			buf[i] = tag[i];
+		} else {
+			for (; i < 8; i++)
+				buf[i] = ' ';
+			break;
+		}
+	}
+	memcpy(p, buf, 8);
+	dcache_clean_poc((unsigned long)p, (unsigned long)p + 8);
+	dsb(sy);
+}
+
+static const char *k73_sig_for_tag(const char *tag)
+{
+	if (!tag)
+		return "K73STAGE";
+	if (!strcmp(tag, "start_kernel"))
+		return "K73STG_1";
+	if (!strcmp(tag, "before_rest_init"))
+		return "K73STG_2";
+	if (!strcmp(tag, "after_early_initcall"))
+		return "K73STG_3";
+	if (!strcmp(tag, "before_do_basic_setup"))
+		return "K73STG_4";
+	if (!strcmp(tag, "core_initcall"))
+		return "K73STG_C";
+	if (!strcmp(tag, "device_initcall"))
+		return "K73STG_D";
+	if (!strcmp(tag, "late_initcall"))
+		return "K73STG_L";
+	return "K73STAGE";
+}
 
 static size_t k73_kmsg_copy_newest(char *dst, size_t cap)
 {
@@ -247,6 +321,7 @@ void k73_evid_bootmark(const char *tag)
 	int hl;
 	size_t len;
 
+	k73_sig(k73_sig_for_tag(tag));
 	k73_do_map();
 	hl = scnprintf(hdr, sizeof(hdr), "K73STAGE|%s|t=%llus|\n",
 		       tag, (unsigned long long)ktime_get_boottime_seconds());
@@ -267,6 +342,7 @@ void k73_evid_store(const char *tag, const char *cmd, unsigned long lr)
 	int hl;
 	size_t len;
 
+	k73_sig((tag && strstr(tag, "machine")) ? "K73MRST_" : "K73RST__");
 	k73_do_map();
 	hl = scnprintf(hdr, sizeof(hdr), "K73REBOOT|%s|cmd=%s|lr=%px|t=%llu|",
 		       tag, cmd ? cmd : "(null)", (void *)lr,
@@ -285,6 +361,7 @@ static void k73_rtdump_once(void)
 	int hl;
 	size_t len;
 
+	k73_sig("K73ALIVE");
 	k73_do_map();
 	hl = scnprintf(hdr, sizeof(hdr), "K73RTCON|t=%llus|\n",
 		       (unsigned long long)ktime_get_boottime_seconds());
@@ -368,10 +445,10 @@ def patch_once(path, done_marker, anchor, new, what):
 
 
 def upgrade_reboot_helper(path):
-    """reboot.c: 没打过→插整段；旧版(v1..v5)已在→整块换 v6；已是 v6→跳过。"""
+    """reboot.c: 没打过→插整段；旧版(v1..v6)已在→整块换 v7；已是 v7→跳过。"""
     src = readf(path)
-    if V6_MARK in src:
-        print("  kernel/reboot.c helper 已是 v6，跳过")
+    if V7_MARK in src:
+        print("  kernel/reboot.c helper 已是 v7，跳过")
         return
     if "K73_EVID_DRAM_PA" in src or "k73 reboot evidence" in src:
         m = OLD_BLOCK_RE.search(src)
@@ -381,7 +458,7 @@ def upgrade_reboot_helper(path):
         if src.count("K73_EVID_DRAM_PA"):
             raise SystemExit("kernel/reboot.c 升级后仍残留旧宏引用")
         writef(path, src, "kernel/reboot.c helper upgrade")
-        print("  kernel/reboot.c helper 旧版 -> v6 已替换")
+        print("  kernel/reboot.c helper 旧版 -> v7 已替换")
         return
     n = src.count(REBOOT_INC_ANCHOR)
     if n != 1:
@@ -389,7 +466,7 @@ def upgrade_reboot_helper(path):
     add = (REBOOT_INC_ANCHOR + "#include <linux/kmsg_dump.h>\n" + HELPER.lstrip("\n"))
     src = src.replace(REBOOT_INC_ANCHOR, add, 1)
     writef(path, src, "kernel/reboot.c helper")
-    print("  kernel/reboot.c helper v6 打好")
+    print("  kernel/reboot.c helper v7 打好")
 
 
 def main():
@@ -442,6 +519,42 @@ def main():
                "\tpage_alloc_init_late();\n\n\tk73_evid_bootmark(\"before_do_basic_setup\");\n"
                "\tdo_basic_setup();\n",
                "init/main.c before_do_basic_setup 路标")
+
+    # ---- v7(版15)：ATF 回显签名 k73_sig() 的声明 + 4 个新路标 ----
+    src = readf(mc)
+    if "extern void k73_sig(" not in src:
+        if "extern void k73_evid_bootmark(const char *tag);\n" in src:
+            src = src.replace("extern void k73_evid_bootmark(const char *tag);\n",
+                              "extern void k73_evid_bootmark(const char *tag);\n"
+                              "extern void k73_sig(const char *tag);\n", 1)
+        else:
+            anchor = ("asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector\n"
+                      "void start_kernel(void)\n")
+            if src.count(anchor) != 1:
+                raise SystemExit("init/main.c start_kernel 锚点异常 %d" % src.count(anchor))
+            src = src.replace(anchor, "extern void k73_evid_bootmark(const char *tag);\n"
+                              "extern void k73_sig(const char *tag);\n\n" + anchor, 1)
+        writef(mc, src, "init/main.c sig decl")
+        print("  init/main.c k73_sig 声明打好")
+    patch_once(mc, 'k73_sig("K73TOP_0")',
+               "\tset_task_stack_end_magic(&init_task);\n\tsmp_setup_processor_id();\n",
+               "\tk73_sig(\"K73TOP_0\");\n"
+               "\tset_task_stack_end_magic(&init_task);\n\tsmp_setup_processor_id();\n",
+               "init/main.c sig TOP_0")
+    patch_once(mc, 'k73_sig("K73SETUP")',
+               "\tsetup_arch(&command_line);\n\tmm_core_init_early();\n",
+               "\tsetup_arch(&command_line);\n\tk73_sig(\"K73SETUP\");\n\tmm_core_init_early();\n",
+               "init/main.c sig SETUP")
+    patch_once(mc, 'k73_sig("K73KINIT")',
+               "static int __ref kernel_init(void *unused)\n{\n\tint ret;\n\n\tinit_userspace_fs();\n",
+               "static int __ref kernel_init(void *unused)\n{\n\tint ret;\n\n"
+               "\tk73_sig(\"K73KINIT\");\n\n\tinit_userspace_fs();\n",
+               "init/main.c sig KINIT")
+    patch_once(mc, 'k73_sig("K73RUNIN")',
+               "\tif (ramdisk_execute_command) {\n\t\tret = run_init_process(ramdisk_execute_command);\n",
+               "\tk73_sig(\"K73RUNIN\");\n\n"
+               "\tif (ramdisk_execute_command) {\n\t\tret = run_init_process(ramdisk_execute_command);\n",
+               "init/main.c sig RUNIN")
 
 
 if __name__ == "__main__":
