@@ -1,6 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""版12 补丁（@probe/patch_k73_reboot_evidence.py，v4）：
+"""版13 补丁（@probe/patch_k73_reboot_evidence.py，v5）：
+
+版12 的 QEMU 自检（gate12）直接抓到了 v11 为什么全空：
+  arch/arm64/mm/ioremap.c 的 __ioremap_prot()：只要 pfn_is_map_memory(pfn) 为真（即目标就是
+  内核的 System RAM），就 WARN "ioremap attempted on RAM pfn" 并 return NULL！
+  => v11 的 ioremap_wc(0x48090000..) 在真机上拿到的是 NULL，k73_emit_all 全部跳过，一个字节都没写。
+  v12 去掉 pfn_valid 门槛后，QEMU 里前 4 个 RAM 目标照样 ioremap_wc=NULL，第 5 个 0x33FFBE000
+  超出 QEMU 3G 内存，ioremap 成功、memcpy_toio 触发 synchronous external abort → core_initcall panic。
+v5 做法：
+  1) RAM pfn（pfn_valid 两端都为真）→ 走线性映射 __va(pa) 写快照，写完
+     dcache_clean_poc() + dsb() 把脏 cache 行强制回写到 DRAM（WDT 硬复位不会丢）；
+  2) 非 RAM pfn（被从 memblock 移出的保留区）→ ioremap_wc() 非缓存直写，
+     写入一律走 copy_to_kernel_nofault()（异常表兜底，坏地址只返回 -EFAULT，不 panic）；
+  3) 只在 MT6897 真机上启用（of_machine_is_compatible("mediatek,MT6897")），QEMU dummy-virt 直接不写；
+  4) 目标同 v4：0x48090000 pstore / 0x48081000 RAM_CONSOLE(4K) / 0x48170000+0x8000 minirdump /
+     0xBFE00000+0x100000 atf-log-reserved / 0x33FFBE000+0x20000 log_store；小目标截断写。
+
+（原 v4 说明）
 
 版11 数据1 的教训：版11 内核确实又跑到了 machine_restart+0x68 的 b . 死循环，但
   K73STAGE/K73EVID/K73RTCON/K73ALIVE 在 128MB expdb 里 0 命中、pstore.img 全 0；
@@ -42,11 +59,11 @@ import os
 import re
 import sys
 
-V4_MARK = "k73 reboot evidence v4"
+V5_MARK = "k73 reboot evidence v5"
 OLD_BLOCK_RE = re.compile(r'/\* ---- k73 reboot evidence[^\n]*\n.*?\n/\* -{5,} \*/\n', re.S)
 
 HELPER = r'''
-/* ---- k73 reboot evidence v4 (probe/patch_k73_reboot_evidence.py) ------------- */
+/* ---- k73 reboot evidence v5 (probe/patch_k73_reboot_evidence.py) ------------- */
 #include <linux/io.h>
 #include <linux/timekeeping.h>
 #include <linux/sprintf.h>
@@ -56,6 +73,10 @@ HELPER = r'''
 #include <linux/mm.h>
 #include <linux/mmzone.h>
 #include <asm/memory.h>
+#include <asm/cacheflush.h>
+#include <asm/barrier.h>
+#include <linux/uaccess.h>
+#include <linux/of.h>
 
 #define K73_SRAM_PA	0x11D800UL
 #define K73_SRAM_SZ	0x400UL
@@ -67,14 +88,15 @@ struct k73_tgt {
 	unsigned long off;
 	unsigned long max;
 	void __iomem *va;
+	bool linear;		/* true: va 是 __va() 线性映射，写完要 dcache clean */
 };
 
 static struct k73_tgt k73_tgts[] = {
-	{ 0x48090000UL,  0x0UL,      0x8000UL,  NULL },	/* pstore */
-	{ 0x48081000UL,  0x0UL,      0x1000UL,  NULL },	/* RAM_CONSOLE (SYS_RAMCONSOLE_RAW 4K) */
-	{ 0x48170000UL,  0x8000UL,   0x8000UL,  NULL },	/* minirdump */
-	{ 0xBFE00000UL,  0x100000UL, 0x80000UL, NULL },	/* atf-log-reserved */
-	{ 0x33FFBE000ULL, 0x20000UL, 0x20000UL, NULL },	/* log_store mblock */
+	{ 0x48090000UL,  0x0UL,      0x8000UL,  NULL, false },	/* pstore */
+	{ 0x48081000UL,  0x0UL,      0x1000UL,  NULL, false },	/* RAM_CONSOLE (SYS_RAMCONSOLE_RAW 4K) */
+	{ 0x48170000UL,  0x8000UL,   0x8000UL,  NULL, false },	/* minirdump */
+	{ 0xBFE00000UL,  0x100000UL, 0x80000UL, NULL, false },	/* atf-log-reserved */
+	{ 0x33FFBE000ULL, 0x20000UL, 0x20000UL, NULL, false },	/* log_store mblock */
 };
 
 static void __iomem *k73_evid_sram;
@@ -121,20 +143,31 @@ static unsigned long k73_ngtgt(void)
 	return sizeof(k73_tgts) / sizeof(k73_tgts[0]);
 }
 
+static void k73_tgt_put(struct k73_tgt *t, const void *src, size_t len)
+{
+	void __iomem *dst;
+	size_t n = len;
+
+	if (!t->va)
+		return;
+	if (n > t->max)
+		n = t->max;		/* 小目标截断写，头行永远在最前面 */
+	dst = t->va + t->off;
+	if (copy_to_kernel_nofault((void *)dst, src, n))
+		return;			/* 坏地址/未映射：异常表兜底，不 panic */
+	if (t->linear) {
+		dcache_clean_poc((unsigned long)dst, (unsigned long)dst + n);
+		dsb(sy);
+	}
+}
+
 static void k73_emit_all(size_t len)
 {
 	unsigned long i;
 
 	mb();
-	for (i = 0; i < k73_ngtgt(); i++) {
-		size_t n = len;
-
-		if (!k73_tgts[i].va)
-			continue;
-		if (n > k73_tgts[i].max)
-			n = k73_tgts[i].max;	/* 小目标截断写，头行永远在最前面 */
-		memcpy_toio(k73_tgts[i].va + k73_tgts[i].off, k73_snap, n);
-	}
+	for (i = 0; i < k73_ngtgt(); i++)
+		k73_tgt_put(&k73_tgts[i], k73_snap, len);
 	mb();
 }
 
@@ -155,13 +188,27 @@ static int __init k73_evid_map(void)
 	size_t len;
 
 	k73_evid_sram = ioremap(K73_SRAM_PA, K73_SRAM_SZ);
+	/* 只在 MT6897 真机上写这些 DRAM 保留区；QEMU(dummy-virt) 等环境不碰，免得破坏普通内存 */
+	if (!of_machine_is_compatible("mediatek,MT6897") &&
+	    !of_machine_is_compatible("mediatek,mt6897"))
+		goto stage;
 	for (i = 0; i < k73_ngtgt(); i++) {
 		phys_addr_t pa = k73_tgts[i].pa;
 		size_t sz = k73_tgts[i].off + k73_tgts[i].max;
 
-		/* v4: 不做 pfn_valid 门槛，映射成功就写（这些地址都是实机 DRAM 里的 mblock） */
-		k73_tgts[i].va = ioremap_wc(pa, sz);
+		/* v5: RAM pfn 走 __va 线性映射（ioremap_wc 对 System RAM 返回 NULL！），写完 clean cache；
+		 *     非 RAM pfn（被 memblock 移出的保留区）走 ioremap_wc 非缓存直写。
+		 */
+		if (pfn_valid(__phys_to_pfn(pa)) &&
+		    pfn_valid(__phys_to_pfn(pa + sz - 1))) {
+			k73_tgts[i].va = (void __iomem *)__va(pa);
+			k73_tgts[i].linear = true;
+		} else {
+			k73_tgts[i].va = ioremap_wc(pa, sz);
+			k73_tgts[i].linear = false;
+		}
 	}
+stage:
 	hl = scnprintf(hdr, sizeof(hdr), "K73STAGE|core_initcall|t=%llus|\n",
 		       (unsigned long long)ktime_get_boottime_seconds());
 	len = k73_build_snap(hdr, hl);
@@ -288,10 +335,10 @@ def patch_once(path, done_marker, anchor, new, what):
 
 
 def upgrade_reboot_helper(path):
-    """reboot.c: 没打过→插整段；旧版(v1/v2/v3)已在→整块换 v4；已是 v4→跳过。"""
+    """reboot.c: 没打过→插整段；旧版(v1..v4)已在→整块换 v5；已是 v5→跳过。"""
     src = readf(path)
-    if V4_MARK in src:
-        print("  kernel/reboot.c helper 已是 v4，跳过")
+    if V5_MARK in src:
+        print("  kernel/reboot.c helper 已是 v5，跳过")
         return
     if "K73_EVID_DRAM_PA" in src or "k73 reboot evidence" in src:
         m = OLD_BLOCK_RE.search(src)
@@ -301,7 +348,7 @@ def upgrade_reboot_helper(path):
         if src.count("K73_EVID_DRAM_PA"):
             raise SystemExit("kernel/reboot.c 升级后仍残留旧宏引用")
         writef(path, src, "kernel/reboot.c helper upgrade")
-        print("  kernel/reboot.c helper 旧版 -> v4 已替换")
+        print("  kernel/reboot.c helper 旧版 -> v5 已替换")
         return
     n = src.count(REBOOT_INC_ANCHOR)
     if n != 1:
@@ -309,7 +356,7 @@ def upgrade_reboot_helper(path):
     add = (REBOOT_INC_ANCHOR + "#include <linux/kmsg_dump.h>\n" + HELPER.lstrip("\n"))
     src = src.replace(REBOOT_INC_ANCHOR, add, 1)
     writef(path, src, "kernel/reboot.c helper")
-    print("  kernel/reboot.c helper v4 打好")
+    print("  kernel/reboot.c helper v5 打好")
 
 
 def main():
