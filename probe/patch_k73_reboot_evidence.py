@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""版15 补丁（@probe/patch_k73_reboot_evidence.py，v7）：
+"""版16 补丁（@probe/patch_k73_reboot_evidence.py，v8）：
+
+版15（v7）的 QEMU 自检直接挂了：img15 一进 start_kernel 就没有任何输出（gate15/gate15b 都是 0 行日志）。
+原因：v7 在 start_kernel 第一行就调 k73_sig("K73TOP_0") → __va(0x48082000) 写；但 arm64 的线性映射
+是 setup_arch() 里 paging_init()→map_mem() 才建立的，之前的 init_pg_dir 只映射内核镜像那一段，
+所以这一写立刻翻译故障（earlycon 也还没设，屏幕上一行都没有）。
+v8 改动（只删一处）：去掉 start_kernel 第一行的 K73TOP_0；k73_sig 从 setup_arch 返回之后（K73SETUP）
+才开始用。阶梯变为：K73SETUP → K73STG_1 → K73STG_2 → K73KINIT → K73STG_3 → K73STG_4 → K73STG_C
+→ K73STG_D → K73STG_L → K73ALIVE → K73RST__ → K73MRST_；ATF 日志里如果连 K73SETUP 都没有，
+就说明死在了 setup_arch 及其之前（paging_init 前后）。其余（v7 的 sig 通道、v6 的 5 目标快照和 7 路标）不变。
+
+原版15 补丁（@probe/patch_k73_reboot_evidence.py，v7）：
 
 版14 真机数据（2027-01-02 02:07 导出的 expdb/pstore）：
   - kernel_sz 有 2 条 0x00e83f82（版14 的 gzip，被装载两次）+ 1 条 0x00e4d5da（回刷原厂 boot）；
@@ -16,7 +27,8 @@ v7 做法：换一条"同一场开机内就完成读回"的通道——ATF 回�
        "mrdump_set_reboot_mode: signature mismatched <8字节> != MRDUMP11"
      这行就在 expdb 的 ATF 日志里（每次都有，之前是垃圾 BDUH@!..）。
      所以 ATF 打印出来的就是内核复位前最后经过的那个阶段：
-       K73TOP_0 start_kernel 第一行 → K73SETUP setup_arch 返回 → K73STG_1 local_irq_enable 后
+       （v8：__va 线性映射要 setup_arch→paging_init 才有，故不再有 start_kernel 第一行的 K73TOP_0）
+       K73SETUP setup_arch 返回 → K73STG_1 local_irq_enable 后
        → K73STG_2 rest_init 前 → K73KINIT kernel_init 入口 → K73STG_3 早 initcall 后
        → K73STG_4 do_basic_setup 前 → K73STG_C core → K73STG_D device → K73STG_L late
        → K73ALIVE 守护线程跑过 → K73RST__ kernel_restart 入口 → K73MRST_ machine_restart 入口
@@ -108,11 +120,11 @@ import os
 import re
 import sys
 
-V7_MARK = "k73 reboot evidence v7"
+V8_MARK = "k73 reboot evidence v8"
 OLD_BLOCK_RE = re.compile(r'/\* ---- k73 reboot evidence[^\n]*\n.*?\n/\* -{5,} \*/\n', re.S)
 
 HELPER = r'''
-/* ---- k73 reboot evidence v7 (probe/patch_k73_reboot_evidence.py) ------------- */
+/* ---- k73 reboot evidence v8 (probe/patch_k73_reboot_evidence.py) ------------- */
 #include <linux/io.h>
 #include <linux/timekeeping.h>
 #include <linux/sprintf.h>
@@ -158,6 +170,7 @@ static char k73_snap[K73_BUF_SZ];
  * 这行会进 ATF runtime log -> expdb。7.3 内核没带 mrdump 驱动，那里一直是旧垃圾值。
  * 现在内核每过一个启动阶段就往这里写 8 字节 ASCII 标签，看门狗复位时 ATF 打印出来的
  * 就是"最后到达的那个阶段"。只用 __va 线性映射 + dcache clean，不依赖 ioremap/kmsg/时钟/OF。
+ * 注意：必须在 setup_arch()→paging_init() 之后才能用（之前线性映射尚未建立）。
  */
 #define K73_SIG_PA	0x48082000UL
 
@@ -445,10 +458,10 @@ def patch_once(path, done_marker, anchor, new, what):
 
 
 def upgrade_reboot_helper(path):
-    """reboot.c: 没打过→插整段；旧版(v1..v6)已在→整块换 v7；已是 v7→跳过。"""
+    """reboot.c: 没打过→插整段；旧版(v1..v7)已在→整块换 v8；已是 v8→跳过。"""
     src = readf(path)
-    if V7_MARK in src:
-        print("  kernel/reboot.c helper 已是 v7，跳过")
+    if V8_MARK in src:
+        print("  kernel/reboot.c helper 已是 v8，跳过")
         return
     if "K73_EVID_DRAM_PA" in src or "k73 reboot evidence" in src:
         m = OLD_BLOCK_RE.search(src)
@@ -458,7 +471,7 @@ def upgrade_reboot_helper(path):
         if src.count("K73_EVID_DRAM_PA"):
             raise SystemExit("kernel/reboot.c 升级后仍残留旧宏引用")
         writef(path, src, "kernel/reboot.c helper upgrade")
-        print("  kernel/reboot.c helper 旧版 -> v7 已替换")
+        print("  kernel/reboot.c helper 旧版 -> v8 已替换")
         return
     n = src.count(REBOOT_INC_ANCHOR)
     if n != 1:
@@ -466,7 +479,7 @@ def upgrade_reboot_helper(path):
     add = (REBOOT_INC_ANCHOR + "#include <linux/kmsg_dump.h>\n" + HELPER.lstrip("\n"))
     src = src.replace(REBOOT_INC_ANCHOR, add, 1)
     writef(path, src, "kernel/reboot.c helper")
-    print("  kernel/reboot.c helper v7 打好")
+    print("  kernel/reboot.c helper v8 打好")
 
 
 def main():
@@ -536,11 +549,12 @@ def main():
                               "extern void k73_sig(const char *tag);\n\n" + anchor, 1)
         writef(mc, src, "init/main.c sig decl")
         print("  init/main.c k73_sig 声明打好")
-    patch_once(mc, 'k73_sig("K73TOP_0")',
-               "\tset_task_stack_end_magic(&init_task);\n\tsmp_setup_processor_id();\n",
-               "\tk73_sig(\"K73TOP_0\");\n"
-               "\tset_task_stack_end_magic(&init_task);\n\tsmp_setup_processor_id();\n",
-               "init/main.c sig TOP_0")
+
+    src = readf(mc)
+    if '\tk73_sig("K73TOP_0");\n' in src:
+        src = src.replace('\tk73_sig("K73TOP_0");\n', '', 1)
+        writef(mc, src, "init/main.c remove TOP_0")
+        print("  init/main.c 已删掉 v7 留在 start_kernel 首行的 K73TOP_0")
     patch_once(mc, 'k73_sig("K73SETUP")',
                "\tsetup_arch(&command_line);\n\tmm_core_init_early();\n",
                "\tsetup_arch(&command_line);\n\tk73_sig(\"K73SETUP\");\n\tmm_core_init_early();\n",
