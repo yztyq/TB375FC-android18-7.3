@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""版11 补丁（@probe/patch_k73_reboot_evidence.py，v3）：
+"""版12 补丁（@probe/patch_k73_reboot_evidence.py，v4）：
+
+版11 数据1 的教训：版11 内核确实又跑到了 machine_restart+0x68 的 b . 死循环，但
+  K73STAGE/K73EVID/K73RTCON/K73ALIVE 在 128MB expdb 里 0 命中、pstore.img 全 0；
+  ATF 仍因 mrdump 签名不匹配不做转储。怀疑 v3 的 pfn_valid() 门槛在 7.3 上把四个
+  目标全判成无效（mblock map:0 的保留区可能已不在 memmap）→ 写入被静默跳过。
+v4 做法（只动这一处，最小改动）：
+  1) 去掉 pfn_valid 门槛：5 个目标无条件 ioremap_wc()，映射成功就 memcpy_toio 直写；
+  2) 新增第 5 个目标 0x48081000（RAM_CONSOLE，0x1000，expdb 里明确有 SYS_RAMCONSOLE_RAW
+     0x1000@0x48081000 的 dump 条目），小目标放不下整段快照时截断写入，保证头行 K73STAGE 在最前；
+  3) 其余（快照格式 K73STAGE/K73EVID/K73RTCON + 头行 + kmsg + K73END、kthread 300ms、SRAM 标记）不变。
+
+（原 v3 说明）
 
 版10 数据1 的教训：
   - 内核确实跑到了 machine_restart()+0x68（"Reboot failed -- System halted" 死循环），
@@ -30,11 +42,11 @@ import os
 import re
 import sys
 
-V3_MARK = "k73 reboot evidence v3"
+V4_MARK = "k73 reboot evidence v4"
 OLD_BLOCK_RE = re.compile(r'/\* ---- k73 reboot evidence[^\n]*\n.*?\n/\* -{5,} \*/\n', re.S)
 
 HELPER = r'''
-/* ---- k73 reboot evidence v3 (probe/patch_k73_reboot_evidence.py) ------------- */
+/* ---- k73 reboot evidence v4 (probe/patch_k73_reboot_evidence.py) ------------- */
 #include <linux/io.h>
 #include <linux/timekeeping.h>
 #include <linux/sprintf.h>
@@ -59,6 +71,7 @@ struct k73_tgt {
 
 static struct k73_tgt k73_tgts[] = {
 	{ 0x48090000UL,  0x0UL,      0x8000UL,  NULL },	/* pstore */
+	{ 0x48081000UL,  0x0UL,      0x1000UL,  NULL },	/* RAM_CONSOLE (SYS_RAMCONSOLE_RAW 4K) */
 	{ 0x48170000UL,  0x8000UL,   0x8000UL,  NULL },	/* minirdump */
 	{ 0xBFE00000UL,  0x100000UL, 0x80000UL, NULL },	/* atf-log-reserved */
 	{ 0x33FFBE000ULL, 0x20000UL, 0x20000UL, NULL },	/* log_store mblock */
@@ -114,11 +127,13 @@ static void k73_emit_all(size_t len)
 
 	mb();
 	for (i = 0; i < k73_ngtgt(); i++) {
+		size_t n = len;
+
 		if (!k73_tgts[i].va)
 			continue;
-		if (len > k73_tgts[i].max)
-			continue;
-		memcpy_toio(k73_tgts[i].va + k73_tgts[i].off, k73_snap, len);
+		if (n > k73_tgts[i].max)
+			n = k73_tgts[i].max;	/* 小目标截断写，头行永远在最前面 */
+		memcpy_toio(k73_tgts[i].va + k73_tgts[i].off, k73_snap, n);
 	}
 	mb();
 }
@@ -144,9 +159,7 @@ static int __init k73_evid_map(void)
 		phys_addr_t pa = k73_tgts[i].pa;
 		size_t sz = k73_tgts[i].off + k73_tgts[i].max;
 
-		if (!pfn_valid(__phys_to_pfn(pa)) ||
-		    !pfn_valid(__phys_to_pfn(pa + sz - 1)))
-			continue;
+		/* v4: 不做 pfn_valid 门槛，映射成功就写（这些地址都是实机 DRAM 里的 mblock） */
 		k73_tgts[i].va = ioremap_wc(pa, sz);
 	}
 	hl = scnprintf(hdr, sizeof(hdr), "K73STAGE|core_initcall|t=%llus|\n",
@@ -275,10 +288,10 @@ def patch_once(path, done_marker, anchor, new, what):
 
 
 def upgrade_reboot_helper(path):
-    """reboot.c: 没打过→插整段；旧版(v1/v2)已在→整块换 v3；已是 v3→跳过。"""
+    """reboot.c: 没打过→插整段；旧版(v1/v2/v3)已在→整块换 v4；已是 v4→跳过。"""
     src = readf(path)
-    if V3_MARK in src:
-        print("  kernel/reboot.c helper 已是 v3，跳过")
+    if V4_MARK in src:
+        print("  kernel/reboot.c helper 已是 v4，跳过")
         return
     if "K73_EVID_DRAM_PA" in src or "k73 reboot evidence" in src:
         m = OLD_BLOCK_RE.search(src)
@@ -288,7 +301,7 @@ def upgrade_reboot_helper(path):
         if src.count("K73_EVID_DRAM_PA"):
             raise SystemExit("kernel/reboot.c 升级后仍残留旧宏引用")
         writef(path, src, "kernel/reboot.c helper upgrade")
-        print("  kernel/reboot.c helper 旧版 -> v3 已替换")
+        print("  kernel/reboot.c helper 旧版 -> v4 已替换")
         return
     n = src.count(REBOOT_INC_ANCHOR)
     if n != 1:
@@ -296,7 +309,7 @@ def upgrade_reboot_helper(path):
     add = (REBOOT_INC_ANCHOR + "#include <linux/kmsg_dump.h>\n" + HELPER.lstrip("\n"))
     src = src.replace(REBOOT_INC_ANCHOR, add, 1)
     writef(path, src, "kernel/reboot.c helper")
-    print("  kernel/reboot.c helper v3 打好")
+    print("  kernel/reboot.c helper v4 打好")
 
 
 def main():
