@@ -1,36 +1,33 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""K73 #196：重启前留证 —— 把 kmsg 写进 ATF 会随 expdb 转储的 DRAM pstore 区 + SRAM 标记。
+"""版10 补丁（@probe/patch_k73_reboot_evidence.py，v2）：
 
-依据（2026-01-01 读版8数据1）：
-  - ATF 看门狗转储里 cpu0 pc 落在 machine_restart+0x50（"Reboot failed -- System halted" 后的死循环），
-    即内核跑到了重启流程，只是 do_kernel_restart() 没能复位，最后被 32.5s 硬件看门狗掐掉；
-  - expdb 的 kedump 块列了 SYS_PSTORE_RAW = PA 0x48090000 长度 0xe0000：原厂 6.1 内核的完整
-    printk（"init: Loading module ..."）就从这里被 LK/ATF 带进了 expdb；
-  - 所以 7.3 内核只要在重启前把 printk 环文本抄进 0x48090000，下一次导 expdb 就能看到
-    "重启前最后一段内核日志"（含 init 报错行），同时用 SRAM 0x11D800+0x200 写一个
-    "K73REBOOT|tag|cmd|lr|t" 小标记（连同调用者 LR、cmd 字符串、开机秒数）。
+1) kernel/reboot.c：插入 k73_evid_store() —— kernel_restart() 入口把 kmsg 抄进 ATF 随
+   expdb 转储的 DRAM 区 0x48090000，并往 SRAM 0x11D800+0x200 写 "K73REBOOT|tag|cmd|lr|t|"。
+2) arch/arm64/kernel/process.c：machine_restart() 入口调用同一函数。
+3) v2 新增【实时落盘】：kthread "k73rtdump" 每 ~300ms 把 kmsg 环里最新的一段整块刷新进
+   0x48090000（头 "K73RTCON|t=..s|\n"，尾 "\nK73RTCONEND\n"），并在 SRAM 写
+   "K73ALIVE|t=..|bytes=..|" 心跳。这样无论内核是走到重启函数（覆盖成 K73REBOOT / K73EVID）
+   还是卡死后被 ATF 看门狗硬复位（DRAM 里留着最后一份 K73RTCON 快照），expdb 里都能看到
+   内核最后跑到哪里。
+   注：DRAM/0x48090000 先做 pfn_valid() 检查，QEMU 内存不够大时自动跳过写 DRAM，避免 data abort。
 
-改动：
-  kernel/reboot.c          : 加 k73_evid_store()（core_initcall 里 ioremap 两个窗口；用
-                             kmsg_dump_rewind()/kmsg_dump_get_line() 逐行抄到 DRAM），
-                             并在 kernel_restart() 入口调用；
-  arch/arm64/kernel/process.c : 在 machine_restart() 入口调用（覆盖 panic→emergency_restart 路径）。
-
-用法：python3 patch_k73_reboot_evidence.py <common 树根>
-幂等：已含标记 'k73_evid_store' 直接跳过。
+幂等：各段以固定标记判断是否已打过。
 """
 import io
 import os
 import sys
 
-MARK = "k73_evid_store"
-
 HELPER = r'''
-/* ---- k73 reboot evidence (probe/patch_k73_reboot_evidence.py) ---------------- */
+/* ---- k73 reboot evidence v2 (probe/patch_k73_reboot_evidence.py) ------------- */
 #include <linux/io.h>
 #include <linux/timekeeping.h>
 #include <linux/sprintf.h>
+#include <linux/kthread.h>
+#include <linux/delay.h>
+#include <linux/err.h>
+#include <linux/mm.h>
+#include <linux/mmzone.h>
 #include <asm/memory.h>
 
 #define K73_EVID_DRAM_PA	0x48090000UL
@@ -48,6 +45,26 @@ static int __init k73_evid_map(void)
 }
 core_initcall(k73_evid_map);
 
+static char *k73_dram_ptr(void)
+{
+	if (!pfn_valid(__phys_to_pfn(K73_EVID_DRAM_PA)))
+		return NULL;
+	return (char *)__va((phys_addr_t)K73_EVID_DRAM_PA);
+}
+
+static void k73_sram_write(const char *buf, int n)
+{
+	void __iomem *sram = k73_evid_sram;
+
+	if (!sram)
+		sram = ioremap(K73_EVID_SRAM_PA, K73_EVID_SRAM_SZ);
+	if (!sram)
+		return;
+	if (n > (int)(K73_EVID_SRAM_SZ - K73_EVID_SRAM_OFF))
+		n = (int)(K73_EVID_SRAM_SZ - K73_EVID_SRAM_OFF);
+	memcpy_toio(sram + K73_EVID_SRAM_OFF, buf, n);
+}
+
 void k73_evid_store(const char *tag, const char *cmd, unsigned long lr)
 {
 	static char line[1024];
@@ -55,12 +72,15 @@ void k73_evid_store(const char *tag, const char *cmd, unsigned long lr)
 	size_t len, w = 0;
 	char hdr[200];
 	int hl;
-	char *dram = (char *)__va((phys_addr_t)K73_EVID_DRAM_PA);
-	void __iomem *sram = k73_evid_sram;
+	char *dram = k73_dram_ptr();
 
-	if (!sram)
-		sram = ioremap(K73_EVID_SRAM_PA, K73_EVID_SRAM_SZ);
+	hl = scnprintf(hdr, sizeof(hdr), "K73REBOOT|%s|cmd=%s|lr=%px|t=%llu|",
+		       tag, cmd ? cmd : "(null)", (void *)lr,
+		       (unsigned long long)ktime_get_boottime_seconds());
+	k73_sram_write(hdr, hl);
 
+	if (!dram)
+		return;
 	hl = scnprintf(hdr, sizeof(hdr), "K73EVID|%s|cmd=%s|lr=%px|t=%llus|\n",
 		       tag, cmd ? cmd : "(null)", (void *)lr,
 		       (unsigned long long)ktime_get_boottime_seconds());
@@ -74,15 +94,75 @@ void k73_evid_store(const char *tag, const char *cmd, unsigned long lr)
 		w += len;
 	}
 	memcpy(dram + w, "\nK73EVIDEND\n", 12);
-	if (sram) {
-		hl = scnprintf(hdr, sizeof(hdr), "K73REBOOT|%s|cmd=%s|lr=%px|t=%llu|",
-			       tag, cmd ? cmd : "(null)", (void *)lr,
-			       (unsigned long long)ktime_get_boottime_seconds());
-		if (hl > (int)(K73_EVID_SRAM_SZ - K73_EVID_SRAM_OFF))
-			hl = (int)(K73_EVID_SRAM_SZ - K73_EVID_SRAM_OFF);
-		memcpy_toio(sram + K73_EVID_SRAM_OFF, hdr, hl);
+}
+
+/* 把 kmsg 环里【最新】的一段抄进 dram（总量超过 cap 时跳过最旧的行） */
+static size_t k73_kmsg_copy_newest(char *dram, size_t cap)
+{
+	static char line[1024];
+	struct kmsg_dump_iter iter;
+	size_t len, total = 0, skip, w = 0;
+
+	kmsg_dump_rewind(&iter);
+	while (kmsg_dump_get_line(&iter, true, line, sizeof(line), &len) && len > 0)
+		total += len;
+	skip = total > cap ? total - cap : 0;
+	kmsg_dump_rewind(&iter);
+	while (kmsg_dump_get_line(&iter, true, line, sizeof(line), &len) && len > 0) {
+		if (skip >= len) {
+			skip -= len;
+			continue;
+		}
+		if (w + len > cap)
+			break;
+		memcpy(dram + w, line, len);
+		w += len;
+	}
+	return w;
+}
+
+static void k73_rtdump_once(void)
+{
+	char *dram = k73_dram_ptr();
+	char hdr[96];
+	int hl;
+	size_t w;
+
+	if (!dram)
+		return;
+	hl = scnprintf(hdr, sizeof(hdr), "K73RTCON|t=%llus|\n",
+		       (unsigned long long)ktime_get_boottime_seconds());
+	memcpy(dram, hdr, hl);
+	w = k73_kmsg_copy_newest(dram + hl, K73_EVID_DRAM_SZ - hl - 32);
+	memcpy(dram + hl + w, "\nK73RTCONEND\n", 13);
+	if (k73_evid_sram) {
+		hl = scnprintf(hdr, sizeof(hdr), "K73ALIVE|t=%llu|bytes=%zu|",
+			       (unsigned long long)ktime_get_boottime_seconds(), w);
+		k73_sram_write(hdr, hl);
 	}
 }
+
+static int k73_rtdump_thread(void *p)
+{
+	while (!kthread_should_stop()) {
+		k73_rtdump_once();
+		msleep_interruptible(300);
+	}
+	return 0;
+}
+
+static int __init k73_rtdump_start(void)
+{
+	struct task_struct *t;
+
+	if (!k73_dram_ptr())
+		return 0;
+	t = kthread_run(k73_rtdump_thread, NULL, "k73rtdump");
+	if (IS_ERR(t))
+		return PTR_ERR(t);
+	return 0;
+}
+late_initcall(k73_rtdump_start);
 /* ---------------------------------------------------------------------- */
 '''
 
