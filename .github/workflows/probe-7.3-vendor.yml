@@ -211,6 +211,15 @@ jobs:
           diff -u "$HOME/mtk_drm_drv.orig.c" "$DRVF" | head -30 || true
           grep -n 'drm_client_setup' "$DRVF" || true
 
+          # ---- #196：重启前留证（版9）----
+          # 版8 数据1 查明：ATF 转储 pc 落在 machine_restart+0x50（"Reboot failed -- System halted" 死循环），
+          # 内核已经跑到有人请求重启，只是 do_kernel_restart() 没能复位；而 expdb 的 kedump 块里
+          # SYS_PSTORE_RAW = PA 0x48090000/0xe0000 装着原厂内核的完整 printk —— 说明这片 DRAM 会被带出来。
+          # 所以在 kernel_restart()/machine_restart() 入口把 kmsg 环抄进 0x48090000，并往 SRAM 0x11D800+0x200
+          # 写 "K73REBOOT|tag|cmd|lr|t" 小标记（tag/cmd/调用者 LR/开机秒数），重启前最后一段日志就能在 expdb 里读到。
+          python3 "$GITHUB_WORKSPACE/probe/patch_k73_reboot_evidence.py" "$HOME/k73/common"
+          grep -n 'k73_evid_store' "$HOME/k73/common/kernel/reboot.c" "$HOME/k73/common/arch/arm64/kernel/process.c" | head
+
           # 7.3 的 common 树没有 build.config.*，厂商 in-tree 集成的挂载点只能自己补：
           # 在 drivers/Makefile 末尾挂 Makefile.ext，并给出它依赖的两个 make 变量
           # （6.1 是靠 build.config.mgk.aarch64 里的 env 提供的）。
