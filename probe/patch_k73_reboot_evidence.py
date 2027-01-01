@@ -1,6 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""版13 补丁（@probe/patch_k73_reboot_evidence.py，v5）：
+"""版14 补丁（@probe/patch_k73_reboot_evidence.py，v6）：
+
+版13 真机数据的结论（2027-01-02 00:23 导出的 expdb/pstore）：
+  - 4 条开机记录 kernel_sz 全是 0x00e83e40 = 版13 的 gzip，说明版13 确实被装载执行；
+  - 还是 32.56s 看门狗复位、cpu0 pc 仍是 Image 偏移 0x21ff4（machine_restart+0x68 的 b . 自旋）；
+  - 全盘仍然 0 个 K73（K73STAGE/K73EVID/... 全部 0），pstore.img 全 0；
+  - ATF 日志："mmap ram_console: 0x48081000"、"mmap mrdump_cblock: 0x48082000"、
+    "mrdump_set_reboot_mode: signature mismatched  != MRDUMP11"（签名区全 0）。
+  v5 的写入方法本身（__va + dcache clean / ioremap_wc + nofault copy）没有问题，问题出在 v5 加的
+  "只给 mediatek,MT6897 写" 这个门槛：那串字符串来自 vendor_boot 里的 dtb 片段(vb.dts)，
+  但内核实际拿到的最终 FDT 根 model 是 "MT8792"（6.1 基线 oops 里 Hardware name: MT8792 (DT)），
+  根 compatible 不是 mediatek,MT6897 → of_machine_is_compatible() 在真机恒为假 → 5 个目标全没映射 →
+  k73_emit_all 全是空操作（只有 SRAM 那一路在写，但没人把 SRAM 带出来）。
+v6 改动：
+  1) 机型门槛反过来：只排除 QEMU 自检的 dummy-virt，其余环境（真机）一律映射写入；
+  2) 加更早的阶段路标，挂到 init/main.c 的 4 个点（都在时钟/中断可用之后）：
+       K73STAGE|start_kernel|…          （local_irq_enable 之后）
+       K73STAGE|before_rest_init|…      （start_kernel 收尾、rest_init 之前）
+       K73STAGE|after_early_initcall|…  （do_pre_smp_initcalls 之后）
+       K73STAGE|before_do_basic_setup|… （smp_init/page_alloc_init_late 之后、do_basic_setup 之前）
+     加上原有的 core_initcall / device_initcall / late_initcall，一共 7 个路标：
+     只要看到第一个 start_kernel，就证明内核已经活过 setup_arch 后的整个 start_kernel；
+     若 start_kernel 有、后面没有，就能把 panic 精确定位到 start_kernel 尾段；
+     若一个都没有（连 start_kernel 都没有），才说明死在 start_kernel 的 local_irq_enable 之前。
+  3) 映射改为 k73_do_map() 惰性一次完成；bootmark / k73_evid_store / k73_rtdump / initcall 都先用它。
+
+（原 v5 说明）
 
 版12 的 QEMU 自检（gate12）直接抓到了 v11 为什么全空：
   arch/arm64/mm/ioremap.c 的 __ioremap_prot()：只要 pfn_is_map_memory(pfn) 为真（即目标就是
@@ -59,11 +85,11 @@ import os
 import re
 import sys
 
-V5_MARK = "k73 reboot evidence v5"
+V6_MARK = "k73 reboot evidence v6"
 OLD_BLOCK_RE = re.compile(r'/\* ---- k73 reboot evidence[^\n]*\n.*?\n/\* -{5,} \*/\n', re.S)
 
 HELPER = r'''
-/* ---- k73 reboot evidence v5 (probe/patch_k73_reboot_evidence.py) ------------- */
+/* ---- k73 reboot evidence v6 (probe/patch_k73_reboot_evidence.py) ------------- */
 #include <linux/io.h>
 #include <linux/timekeeping.h>
 #include <linux/sprintf.h>
@@ -180,18 +206,23 @@ static void k73_sram_write(const char *buf, int n)
 	memcpy_toio(k73_evid_sram + K73_SRAM_OFF, buf, n);
 }
 
-static int __init k73_evid_map(void)
+static bool k73_mapped;
+
+static void k73_do_map(void)
 {
 	unsigned long i;
-	char hdr[128];
-	int hl;
-	size_t len;
 
+	if (k73_mapped)
+		return;
+	k73_mapped = true;
 	k73_evid_sram = ioremap(K73_SRAM_PA, K73_SRAM_SZ);
-	/* 只在 MT6897 真机上写这些 DRAM 保留区；QEMU(dummy-virt) 等环境不碰，免得破坏普通内存 */
-	if (!of_machine_is_compatible("mediatek,MT6897") &&
-	    !of_machine_is_compatible("mediatek,mt6897"))
-		goto stage;
+	/* 版14：不能按 "mediatek,MT6897" 判机型 —— 真机最终 FDT 的 model 是 "MT8792"
+	 * （6.1 基线 oops 里 Hardware name: MT8792 (DT)），根 compatible 不是 MT6897，
+	 * 版13 的机型判断在真机恒为假，5 个目标一个都没映射。现在只排除 QEMU 自检的 dummy-virt。
+	 */
+	if (of_machine_is_compatible("linux,dummy-virt") ||
+	    of_machine_is_compatible("linux,dummy"))
+		return;
 	for (i = 0; i < k73_ngtgt(); i++) {
 		phys_addr_t pa = k73_tgts[i].pa;
 		size_t sz = k73_tgts[i].off + k73_tgts[i].max;
@@ -208,11 +239,24 @@ static int __init k73_evid_map(void)
 			k73_tgts[i].linear = false;
 		}
 	}
-stage:
-	hl = scnprintf(hdr, sizeof(hdr), "K73STAGE|core_initcall|t=%llus|\n",
-		       (unsigned long long)ktime_get_boottime_seconds());
+}
+
+void k73_evid_bootmark(const char *tag)
+{
+	char hdr[128];
+	int hl;
+	size_t len;
+
+	k73_do_map();
+	hl = scnprintf(hdr, sizeof(hdr), "K73STAGE|%s|t=%llus|\n",
+		       tag, (unsigned long long)ktime_get_boottime_seconds());
 	len = k73_build_snap(hdr, hl);
 	k73_emit_all(len);
+}
+
+static int __init k73_evid_map(void)
+{
+	k73_evid_bootmark("core_initcall");
 	return 0;
 }
 core_initcall(k73_evid_map);
@@ -223,6 +267,7 @@ void k73_evid_store(const char *tag, const char *cmd, unsigned long lr)
 	int hl;
 	size_t len;
 
+	k73_do_map();
 	hl = scnprintf(hdr, sizeof(hdr), "K73REBOOT|%s|cmd=%s|lr=%px|t=%llu|",
 		       tag, cmd ? cmd : "(null)", (void *)lr,
 		       (unsigned long long)ktime_get_boottime_seconds());
@@ -240,6 +285,7 @@ static void k73_rtdump_once(void)
 	int hl;
 	size_t len;
 
+	k73_do_map();
 	hl = scnprintf(hdr, sizeof(hdr), "K73RTCON|t=%llus|\n",
 		       (unsigned long long)ktime_get_boottime_seconds());
 	len = k73_build_snap(hdr, hl);
@@ -260,14 +306,7 @@ static int k73_rtdump_thread(void *p)
 
 static int __init k73_stage_dev(void)
 {
-	char hdr[128];
-	int hl;
-	size_t len;
-
-	hl = scnprintf(hdr, sizeof(hdr), "K73STAGE|device_initcall|t=%llus|\n",
-		       (unsigned long long)ktime_get_boottime_seconds());
-	len = k73_build_snap(hdr, hl);
-	k73_emit_all(len);
+	k73_evid_bootmark("device_initcall");
 	return 0;
 }
 device_initcall(k73_stage_dev);
@@ -275,14 +314,8 @@ device_initcall(k73_stage_dev);
 static int __init k73_rtdump_start(void)
 {
 	struct task_struct *t;
-	char hdr[128];
-	int hl;
-	size_t len;
 
-	hl = scnprintf(hdr, sizeof(hdr), "K73STAGE|late_initcall|t=%llus|\n",
-		       (unsigned long long)ktime_get_boottime_seconds());
-	len = k73_build_snap(hdr, hl);
-	k73_emit_all(len);
+	k73_evid_bootmark("late_initcall");
 	t = kthread_run(k73_rtdump_thread, NULL, "k73rtdump");
 	if (IS_ERR(t))
 		return PTR_ERR(t);
@@ -335,10 +368,10 @@ def patch_once(path, done_marker, anchor, new, what):
 
 
 def upgrade_reboot_helper(path):
-    """reboot.c: 没打过→插整段；旧版(v1..v4)已在→整块换 v5；已是 v5→跳过。"""
+    """reboot.c: 没打过→插整段；旧版(v1..v5)已在→整块换 v6；已是 v6→跳过。"""
     src = readf(path)
-    if V5_MARK in src:
-        print("  kernel/reboot.c helper 已是 v5，跳过")
+    if V6_MARK in src:
+        print("  kernel/reboot.c helper 已是 v6，跳过")
         return
     if "K73_EVID_DRAM_PA" in src or "k73 reboot evidence" in src:
         m = OLD_BLOCK_RE.search(src)
@@ -348,7 +381,7 @@ def upgrade_reboot_helper(path):
         if src.count("K73_EVID_DRAM_PA"):
             raise SystemExit("kernel/reboot.c 升级后仍残留旧宏引用")
         writef(path, src, "kernel/reboot.c helper upgrade")
-        print("  kernel/reboot.c helper 旧版 -> v5 已替换")
+        print("  kernel/reboot.c helper 旧版 -> v6 已替换")
         return
     n = src.count(REBOOT_INC_ANCHOR)
     if n != 1:
@@ -356,7 +389,7 @@ def upgrade_reboot_helper(path):
     add = (REBOOT_INC_ANCHOR + "#include <linux/kmsg_dump.h>\n" + HELPER.lstrip("\n"))
     src = src.replace(REBOOT_INC_ANCHOR, add, 1)
     writef(path, src, "kernel/reboot.c helper")
-    print("  kernel/reboot.c helper v5 打好")
+    print("  kernel/reboot.c helper v6 打好")
 
 
 def main():
@@ -375,6 +408,40 @@ def main():
                REBOOT_CALL_NEW, "kernel/reboot.c kernel_restart call")
     patch_once(pc, 'k73_evid_store("machine_restart"', PROC_DECL_ANCHOR,
                PROC_DECL_NEW, "arch/arm64/kernel/process.c machine_restart call")
+
+    # ---- init/main.c：早期阶段路标（7 个路标的前 4 个）----
+    mc = os.path.join(common, "init", "main.c")
+    if not os.path.isfile(mc):
+        raise SystemExit("缺文件: %s" % mc)
+    src = readf(mc)
+    if "k73_evid_bootmark" not in src:
+        anchor = ("asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector\n"
+                  "void start_kernel(void)\n")
+        if src.count(anchor) != 1:
+            raise SystemExit("init/main.c start_kernel 锚点出现 %d 次" % src.count(anchor))
+        src = src.replace(anchor, "extern void k73_evid_bootmark(const char *tag);\n\n" + anchor, 1)
+        writef(mc, src, "init/main.c decl")
+        print("  init/main.c bootmark 声明打好")
+    patch_once(mc, 'k73_evid_bootmark("start_kernel")',
+               "\tearly_boot_irqs_disabled = false;\n\tlocal_irq_enable();\n",
+               "\tearly_boot_irqs_disabled = false;\n\tlocal_irq_enable();\n"
+               "\tk73_evid_bootmark(\"start_kernel\");\n",
+               "init/main.c start_kernel 路标")
+    patch_once(mc, 'k73_evid_bootmark("before_rest_init")',
+               "\t/* Do the rest non-__init'ed, we're now alive */\n\trest_init();\n",
+               "\t/* Do the rest non-__init'ed, we're now alive */\n"
+               "\tk73_evid_bootmark(\"before_rest_init\");\n\trest_init();\n",
+               "init/main.c before_rest_init 路标")
+    patch_once(mc, 'k73_evid_bootmark("after_early_initcall")',
+               "\tdo_pre_smp_initcalls();\n\tlockup_detector_init();\n",
+               "\tdo_pre_smp_initcalls();\n\tk73_evid_bootmark(\"after_early_initcall\");\n"
+               "\tlockup_detector_init();\n",
+               "init/main.c after_early_initcall 路标")
+    patch_once(mc, 'k73_evid_bootmark("before_do_basic_setup")',
+               "\tpage_alloc_init_late();\n\n\tdo_basic_setup();\n",
+               "\tpage_alloc_init_late();\n\n\tk73_evid_bootmark(\"before_do_basic_setup\");\n"
+               "\tdo_basic_setup();\n",
+               "init/main.c before_do_basic_setup 路标")
 
 
 if __name__ == "__main__":
