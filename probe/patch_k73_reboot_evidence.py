@@ -1,6 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""版16 补丁（@probe/patch_k73_reboot_evidence.py，v8）：
+"""版17 补丁（@probe/patch_k73_reboot_evidence.py，v9）：
+
+版16（v8）真机数据（2027-01-02 17:08 导出的 expdb）：
+  - 版16 确实跑了 4 次（kernel_sz=0x00e84043=15,220,803），全部在 ~32.566s 被 RGU HW_WDT 复位；
+  - ATF 签名槽读到的仍是 "@@"（0 个 K73 标签）—— 但 QEMU monitor 验证过 k73_sig 写 0x48082000 正常落成
+    "K73ALIVE"，说明是 AP 写不到 ATF 读的地方（或被保护/偏移不同），回显通道暂不可靠；
+  - ATF 现场 pc 换算 = Image+0xe14c00，反汇编+机器码比对确认是 scpi_probe（驱动 probe 阶段）
+    → 内核已走过 setup_arch 与早期 initcall，不是早死；
+  - ATF 启动日志：[RGU] mtk_wdt_mode_config mode=7D, LENGTH=0xf000, INTERVAL=0xfff —— 32.5s 看门狗
+    是 BL31 武装的，7.3 内核这边在 init 起来前没人喂/接管（原厂 6.1 靠 mtk_wdt.ko + 用户态 watchdogd）。
+v9 改动（两处）：
+  1) 早期喂看门狗：start_kernel 路标起，每 1s 往 TOPRGU 的 WDT_RESTART 寄存器写 0x1971
+     （与 vendor mtk_wdt_ping() 同款：base 0x1C00A000 / offset 0x08 / magic 0x1971，无需 key；
+     来自基线 dtb watchdog@1c00a000 和 mtk_wdt.ko 反汇编 mov w8,#6513; str w8,[x2]）。
+     喂到 boottime 150s 为止：系统正常起来后由 mtk_wdt.ko + watchdogd 接管；若还卡在核里，
+     150s 停喂后约 182s 再被复位，ATF 日志仍能给出那一刻的 pc 和签名标签（延迟采样）。
+     QEMU dummy-virt 没有 TOPRGU（且 0x1C00A000 在 QEMU 里是 RAM，ioremap 会 WARN），直接跳过。
+  2) k73_sig 从只写 8 字节改成把 0x48082000 整页(4KB)按 8 字节重复写同一标签，
+     万一 ATF 读的不是块首 8 字节也能对上（只多花 4KB memcpy + cache clean，无副作用）。
+
+原版16 补丁（@probe/patch_k73_reboot_evidence.py，v8）：
 
 版15（v7）的 QEMU 自检直接挂了：img15 一进 start_kernel 就没有任何输出（gate15/gate15b 都是 0 行日志）。
 原因：v7 在 start_kernel 第一行就调 k73_sig("K73TOP_0") → __va(0x48082000) 写；但 arm64 的线性映射
@@ -120,16 +140,18 @@ import os
 import re
 import sys
 
-V8_MARK = "k73 reboot evidence v8"
+V9_MARK = "k73 reboot evidence v9"
 OLD_BLOCK_RE = re.compile(r'/\* ---- k73 reboot evidence[^\n]*\n.*?\n/\* -{5,} \*/\n', re.S)
 
 HELPER = r'''
-/* ---- k73 reboot evidence v8 (probe/patch_k73_reboot_evidence.py) ------------- */
+/* ---- k73 reboot evidence v9 (probe/patch_k73_reboot_evidence.py) ------------- */
 #include <linux/io.h>
 #include <linux/timekeeping.h>
 #include <linux/sprintf.h>
 #include <linux/kthread.h>
 #include <linux/delay.h>
+#include <linux/timer.h>
+#include <linux/jiffies.h>
 #include <linux/err.h>
 #include <linux/mm.h>
 #include <linux/mmzone.h>
@@ -173,11 +195,13 @@ static char k73_snap[K73_BUF_SZ];
  * 注意：必须在 setup_arch()→paging_init() 之后才能用（之前线性映射尚未建立）。
  */
 #define K73_SIG_PA	0x48082000UL
+#define K73_SIG_SZ	0x1000UL
 
 void k73_sig(const char *tag)
 {
 	char buf[8];
 	char *p = (char *)__va(K73_SIG_PA);
+	unsigned long off;
 	int i;
 
 	for (i = 0; i < 8; i++) {
@@ -189,9 +213,59 @@ void k73_sig(const char *tag)
 			break;
 		}
 	}
-	memcpy(p, buf, 8);
-	dcache_clean_poc((unsigned long)p, (unsigned long)p + 8);
+	for (off = 0; off < K73_SIG_SZ; off += 8)
+		memcpy(p + off, buf, 8);
+	dcache_clean_poc((unsigned long)p, (unsigned long)p + K73_SIG_SZ);
 	dsb(sy);
+}
+
+/* ---- v9: 早期喂看门狗 ----------------------------------------------------
+ * 版16 真机数据：内核已跑过 setup_arch/initcalls，ATF 现场 pc 在 scpi_probe（驱动 probe 阶段），
+ * 但 32.5s 被 BL31 武装的 RGU 硬件看门狗复位（[RGU] mtk_wdt_mode_config mode=7D LENGTH=0xf000
+ * INTERVAL=0xfff）。原厂 6.1 靠 mtk_wdt.ko + 用户态 watchdogd 接管喂狗；7.3 GKI 在 init 起来前
+ * 没人喂。v9 做法：start_kernel 路标起一个 1s 周期 timer，直接写 TOPRGU 的 WDT_RESTART 寄存器
+ *（与 vendor mtk_wdt_ping() 同款：base 0x1C00A000，offset 0x08，magic 0x1971，不用 key），
+ * 喂到 boottime 150s 为止：系统正常起来后交给 mtk_wdt.ko + watchdogd；若还卡在核里，停喂后
+ * 约 182s 被复位，ATF 日志给出那一刻的 pc 和签名标签（延迟采样）。
+ * QEMU dummy-virt 没有 TOPRGU（且 0x1C00A000 在 QEMU 里是 RAM，ioremap 会 WARN），直接跳过。
+ */
+#define K73_WDT_PA		0x1C00A000UL
+#define K73_WDT_RESTART_OFF	0x08UL
+#define K73_WDT_RESTART_MAGIC	0x1971U
+#define K73_WDT_FEED_SECS	150ULL
+
+static void __iomem *k73_wdt_va;
+static struct timer_list k73_wdt_timer;
+static bool k73_wdt_armed;
+
+static void k73_wdt_kick(void)
+{
+	if (k73_wdt_va)
+		writel(K73_WDT_RESTART_MAGIC, k73_wdt_va + K73_WDT_RESTART_OFF);
+}
+
+static void k73_wdt_timer_fn(struct timer_list *t)
+{
+	if (ktime_get_boottime_seconds() > K73_WDT_FEED_SECS)
+		return;		/* 停止喂狗：让看门狗复位带出当时的 ATF 现场 */
+	k73_wdt_kick();
+	mod_timer(&k73_wdt_timer, jiffies + msecs_to_jiffies(1000));
+}
+
+static void k73_wdt_arm(void)
+{
+	if (k73_wdt_armed)
+		return;
+	k73_wdt_armed = true;
+	if (of_machine_is_compatible("linux,dummy-virt") ||
+	    of_machine_is_compatible("linux,dummy"))
+		return;		/* QEMU 自检环境没有 TOPRGU */
+	k73_wdt_va = ioremap(K73_WDT_PA, 0x100);
+	if (!k73_wdt_va)
+		return;
+	k73_wdt_kick();
+	timer_setup(&k73_wdt_timer, k73_wdt_timer_fn, 0);
+	mod_timer(&k73_wdt_timer, jiffies + msecs_to_jiffies(1000));
 }
 
 static const char *k73_sig_for_tag(const char *tag)
@@ -336,6 +410,7 @@ void k73_evid_bootmark(const char *tag)
 
 	k73_sig(k73_sig_for_tag(tag));
 	k73_do_map();
+	k73_wdt_arm();
 	hl = scnprintf(hdr, sizeof(hdr), "K73STAGE|%s|t=%llus|\n",
 		       tag, (unsigned long long)ktime_get_boottime_seconds());
 	len = k73_build_snap(hdr, hl);
@@ -458,10 +533,10 @@ def patch_once(path, done_marker, anchor, new, what):
 
 
 def upgrade_reboot_helper(path):
-    """reboot.c: 没打过→插整段；旧版(v1..v7)已在→整块换 v8；已是 v8→跳过。"""
+    """reboot.c: 没打过→插整段；旧版(v1..v8)已在→整块换 v9；已是 v9→跳过。"""
     src = readf(path)
-    if V8_MARK in src:
-        print("  kernel/reboot.c helper 已是 v8，跳过")
+    if V9_MARK in src:
+        print("  kernel/reboot.c helper 已是 v9，跳过")
         return
     if "K73_EVID_DRAM_PA" in src or "k73 reboot evidence" in src:
         m = OLD_BLOCK_RE.search(src)
@@ -471,7 +546,7 @@ def upgrade_reboot_helper(path):
         if src.count("K73_EVID_DRAM_PA"):
             raise SystemExit("kernel/reboot.c 升级后仍残留旧宏引用")
         writef(path, src, "kernel/reboot.c helper upgrade")
-        print("  kernel/reboot.c helper 旧版 -> v8 已替换")
+        print("  kernel/reboot.c helper 旧版 -> v9 已替换")
         return
     n = src.count(REBOOT_INC_ANCHOR)
     if n != 1:
@@ -479,7 +554,7 @@ def upgrade_reboot_helper(path):
     add = (REBOOT_INC_ANCHOR + "#include <linux/kmsg_dump.h>\n" + HELPER.lstrip("\n"))
     src = src.replace(REBOOT_INC_ANCHOR, add, 1)
     writef(path, src, "kernel/reboot.c helper")
-    print("  kernel/reboot.c helper v8 打好")
+    print("  kernel/reboot.c helper v9 打好")
 
 
 def main():
